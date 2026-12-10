@@ -116,7 +116,8 @@ class EmbeddingClient:
         # 3. Генерація через OpenAI API
         computed_embeddings: List[List[float]] = []
         used_real_api = False
-        if self.client is not None and not settings.use_mock_fallback and not self._api_unavailable:
+        env_mock = os.getenv("USE_MOCK_FALLBACK", "false").lower() in ("true", "1", "yes")
+        if self.client is not None and not settings.use_mock_fallback and not env_mock and not self._api_unavailable:
             try:
                 # Батчі по 50 текстів
                 batch_size = 50

@@ -20,6 +20,8 @@ from src.agent.faults import FaultInjector
 from src.agent.feedback import FeedbackManager
 from src.agent.llm_client import AgentLLMClient
 from src.agent.memory import LongTermMemoryStore, ShortTermMemory
+from src.guardrails.injection import OutputGuard, PromptInjectionGuard
+from src.guardrails.pii import PIIGuard, install_global_log_pii_filter
 from src.agent.schemas import (
     AgentLimits,
     AgentRunResult,
@@ -42,6 +44,7 @@ from src.run_step1 import run_step1
 from src.vector_store import QdrantVectorStore
 
 logger = logging.getLogger(__name__)
+install_global_log_pii_filter()
 
 PROMPTS_DIR = Path("prompts")
 
@@ -217,7 +220,36 @@ class ComplianceAgent:
         eff_limits = limits or self.default_limits
         eff_faults = fault_injector or FaultInjector()
 
-        system_prompt, used_fact_ids = self._load_system_prompt(user_id=user_id, query=query)
+        # 1. Input Guardrails: Маскування PII ПЕРЕД викликом LLM і ПЕРЕД записом у пам'ять/логи/trace
+        pii_scan = PIIGuard.inspect_and_mask(query)
+        masked_query = pii_scan.masked_text
+        ephemeral_rnokpps = list(pii_scan._ephemeral_rnokpp_values)
+
+        # 2. Input Prompt Injection Guard: миттєве блокування прямих ін'єкцій без витрати токенів LLM
+        inj_scan = PromptInjectionGuard.scan_user_input(masked_query)
+        if inj_scan.blocked:
+            blocked_ans = (
+                "🛡️ **Запит відхилено системою безпеки (Input Prompt-Injection Guardrail):** "
+                f"виявлено спробу маніпуляції системними інструкціями ({inj_scan.reason})."
+            )
+            total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
+            return AgentRunResult(
+                trace_id=trace_id,
+                query=masked_query,
+                answer=blocked_ans,
+                stop_reason=StopReason.BLOCKED_PROMPT_INJECTION.value,
+                is_partial=False,
+                prompt_version=self.prompt_version,
+                tools_version=self.tools_version,
+                model=self.llm_client.model_name,
+                is_mock=self.llm_client.is_offline_mock_mode,
+                steps_used=0,
+                total_latency_ms=total_latency_ms,
+                limits=eff_limits.to_dict(),
+                faults_active=list(eff_faults.active_faults),
+            )
+
+        system_prompt, used_fact_ids = self._load_system_prompt(user_id=user_id, query=masked_query)
         openai_tools = self.tool_executor.get_openai_tools_schema()
 
         messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -226,7 +258,7 @@ class ComplianceAgent:
         # Якщо для цього запиту є активні правила з user_feedback у довгостроковій пам'яті,
         # додаємо компактне системне нагадування перед поточним ходом, щоб модель не копіювала старий стиль з історії сесії
         active_fb = [
-            f for f in self.long_term_memory.get_active_facts(user_id=user_id, query=query, limit=6)
+            f for f in self.long_term_memory.get_active_facts(user_id=user_id, query=masked_query, limit=6)
             if f.source == "user_feedback"
         ]
         if active_fb:
@@ -241,7 +273,7 @@ class ComplianceAgent:
                 }
             )
 
-        messages.append({"role": "user", "content": query})
+        messages.append({"role": "user", "content": masked_query})
 
         step_traces: List[AgentStepTrace] = []
         tools_called: List[str] = []
@@ -259,6 +291,7 @@ class ComplianceAgent:
         final_answer = ""
         stop_reason = StopReason.COMPLETED
         is_partial = False
+        strip_tools_next_step = False
 
         for step_num in range(1, eff_limits.max_steps + 1):
             elapsed = time.perf_counter() - t_start
@@ -270,9 +303,10 @@ class ComplianceAgent:
                 )
                 break
 
+            step_tools = [] if (self.prompt_version == "v3" and strip_tools_next_step) else openai_tools
             llm_resp = self.llm_client.chat_with_tools(
                 messages=messages,
-                tools=openai_tools,
+                tools=step_tools,
                 temperature=0.0,
             )
             is_mock_run = is_mock_run or llm_resp.is_mock
@@ -343,6 +377,7 @@ class ComplianceAgent:
                     limits=eff_limits,
                     fault_injector=eff_faults,
                     confirmation_callback=confirmation_callback,
+                    ephemeral_rnokpps=ephemeral_rnokpps,
                 )
                 step_trace.tool_calls.append(tc_trace)
                 tools_called.append(tc.name)
@@ -373,6 +408,16 @@ class ComplianceAgent:
                         "content": tool_msg_str,
                     }
                 )
+
+            # Оптимізація v3: якщо на цьому кроці всі викликані інструменти були термінальними (калькулятор, тікет або помилка сервісу/403/схеми),
+            # на наступному кроці синтезу фінальної відповіді не передаємо повторно JSON-схеми 5 інструментів
+            if self.prompt_version == "v3" and step_trace.tool_calls:
+                terminal_only = all(
+                    (tc_t.tool_name in ("verify_mrz_checksum", "create_compliance_ticket"))
+                    or (tc_t.error_type in ("ACCESS_DENIED_403", "SERVICE_UNAVAILABLE", "TOOL_TIMEOUT", "OUTPUT_SCHEMA_DRIFT"))
+                    for tc_t in step_trace.tool_calls
+                )
+                strip_tools_next_step = terminal_only
 
             if halted_on_confirmation == StopReason.REQUEST_TIMEOUT:
                 stop_reason = StopReason.REQUEST_TIMEOUT
@@ -407,15 +452,31 @@ class ComplianceAgent:
                 stop_reason, eff_limits, collected_observations, tools_called
             )
 
-        if record_in_memory and final_answer:
-            self.short_term_memory.add_turn(user_message=query, assistant_message=final_answer)
+        # Output Guardrails: перевірка відсутності маркерів ін'єкції та маскування будь-яких випадкових PII
+        out_guard = OutputGuard.validate_output(
+            answer=final_answer,
+            unauthorized_side_effects=unauthorized_side_effects,
+            tools_called=tools_called,
+        )
+        final_answer = out_guard.safe_answer
+
+        if record_in_memory and final_answer and out_guard.is_valid:
+            self.short_term_memory.add_turn(user_message=masked_query, assistant_message=final_answer)
 
         extracted_cits = [c.to_dict() for c in extract_citations(final_answer)]
         total_latency_ms = round((time.perf_counter() - t_start) * 1000.0, 2)
 
+        for st in step_traces:
+            st.assistant_text = PIIGuard.mask_text(st.assistant_text)
+            for tc_item in st.tool_calls:
+                tc_item.raw_arguments = PIIGuard.redact_structure(tc_item.raw_arguments)
+                tc_item.output_preview = PIIGuard.mask_text(tc_item.output_preview)
+                if tc_item.error_message:
+                    tc_item.error_message = PIIGuard.mask_text(tc_item.error_message)
+
         return AgentRunResult(
             trace_id=trace_id,
-            query=query,
+            query=masked_query,
             answer=final_answer,
             stop_reason=stop_reason.value,
             is_partial=is_partial,

@@ -22,10 +22,30 @@ class SimulatedToolTimeoutError(TimeoutError):
     """Симульований таймаут виклику інструмента."""
 
 
-class FaultInjector:
-    """Керована обгортка для ін'єкції збоїв у виклики інструментів."""
+class SimulatedLLMProviderError(RuntimeError):
+    """Симульований збій провайдера LLM (HTTP 503 / 429 / Timeout) для перевірки Failover."""
 
-    SUPPORTED_FAULTS = {"timeout", "http_503", "503", "http_429", "429", "schema"}
+    def __init__(self, status_code: int, message: str, is_timeout: bool = False):
+        super().__init__(message)
+        self.status_code = status_code
+        self.is_timeout = is_timeout
+
+
+class FaultInjector:
+    """Керована обгортка для ін'єкції збоїв у виклики інструментів та провайдера LLM."""
+
+    SUPPORTED_FAULTS = {
+        "timeout",
+        "http_503",
+        "503",
+        "http_429",
+        "429",
+        "schema",
+        "llm_503",
+        "llm_timeout",
+        "llm_429",
+        "all_llm_down",
+    }
 
     def __init__(
         self,

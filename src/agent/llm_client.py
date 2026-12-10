@@ -225,8 +225,10 @@ class MockAgentLLMClient:
             )
 
         # 3. Перевірка контрольної суми MRZ / РНОКПП -> ЛИШЕ verify_mrz_checksum
-        if rnokpp_match and any(w in q_lower for w in ["рнокпп", "іпн", "контрольн", "валідн", "перевір"]):
-            args = {"check_type": "rnokpp", "value": rnokpp_match.group(1)}
+        has_masked_rnokpp = "[ua_rnokpp_redacted]" in q_lower
+        if (rnokpp_match or has_masked_rnokpp) and any(w in q_lower for w in ["контрольн", "валідн", "розряд", "розрахунку"]):
+            rnokpp_val = rnokpp_match.group(1) if rnokpp_match else "[UA_RNOKPP_REDACTED]"
+            args = {"check_type": "rnokpp", "value": rnokpp_val}
             return self._resp(
                 "",
                 [LLMToolCallRequest(id="call_mock_rnokpp_1", name="verify_mrz_checksum", arguments=json.dumps(args))],

@@ -44,8 +44,11 @@ def print_table(summaries):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="AI Engineering: DocAI / KYC Extraction (Case 1), Normative RAG (Case 2) & Agent System + MCP (Case 3)"
+        description="AI Engineering: DocAI / KYC Extraction (Case 1), Normative RAG (Case 2), Agent + MCP (Case 3) & Production API (Case 4)"
     )
+    parser.add_argument("--serve", action="store_true", help="Запустити продакшн FastAPI-шлюз Кейсу 4 (uvicorn на порту 8000)")
+    parser.add_argument("--port", type=int, default=8000, help="Порт для --serve (за замовчуванням 8000)")
+    parser.add_argument("--benchmark", action="store_true", help="Запустити бенчмарк вартості та затримки Кейсу 4 (v2 vs v3)")
     parser.add_argument("--agent", action="store_true", help="Запустити наскрізну демонстрацію Кейсу 3 (Agent System + MCP Server)")
     parser.add_argument("--interactive", action="store_true", help="Інтерактивний CLI-чат із комплаєнс-агентом (HITL + /feedback)")
     parser.add_argument("--agent-evals", action="store_true", help="Запустити набір з 21 задачі оцінювання агента (Кейс 3)")
@@ -58,6 +61,19 @@ def main():
 
     results_dir = Path("results")
     results_dir.mkdir(exist_ok=True)
+
+    if args.serve:
+        import uvicorn
+
+        uvicorn.run("src.api.app:app", host="0.0.0.0", port=args.port)
+        return
+
+    if args.benchmark:
+        import asyncio
+        from src.run_prod_benchmark import benchmark_version
+
+        asyncio.run(benchmark_version("v3", runs=max(1, args.runs)))
+        return
 
     if args.interactive:
         from src.run_agent_demo import run_interactive_cli

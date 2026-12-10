@@ -1,13 +1,15 @@
 # Інструкції для Coding-Агента (AGENTS.md)
 
-Цей файл визначає архітектурні інваріанти, правила безпеки та стандарти якості для розробки наскрізного проєкту **DocAI / KYC / FinTech Compliance** (Кейси 1–3).
+Цей файл визначає архітектурні інваріанти, правила безпеки та стандарти якості для розробки наскрізного проєкту **DocAI / KYC / FinTech Compliance** (Кейси 1–4).
 
 ## 1. Контекст проєкту та зворотна сумісність
-- Репозиторій містить три послідовні зрізи одного продукту:
+- Репозиторій містить чотири послідовні зрізи одного продукту:
   1. **Кейс 1 (`src/runner.py`, `src/schema.py`, `src/validator.py`):** Structured Output вилучення полів із зашумлених OCR-документів.
   2. **Кейс 2 (`src/ingestion.py`, `src/chunking.py`, `src/retriever.py`, `src/rag_pipeline.py`):** Корпус стандартів (ICAO Doc 9303, Положення НБУ №65, FATF, РНОКПП) + Qdrant/BM25 Hybrid Search + CI Evals.
   3. **Кейс 3 (`src/agent/`, `src/mcp_server.py`, `src/mcp_client.py`):** Автономний комплаєнс-агент із tool calling, власним MCP-сервером, пам'яттю та user feedback.
-- **Інваріант сумісності:** Жодна зміна у Кейсі 3 не повинна ламати існуючі тести Кейсів 1–2 (`python -m unittest discover tests`) або знижувати метрики `Recall@k` нижче порогів CI Quality Gates.
+  4. **Кейс 4 (`src/api/`, `src/guardrails/`, `src/observability/`, `Dockerfile`, `compose.yaml`):** Продакшн FastAPI-шлюз (JSON + SSE), Redis-кеш, атомарний rate limiting та добовий бюджет на ключ, фонові задачі `/jobs/{id}`, українські PII & Prompt Injection Guardrails, Observability (4 золоті сигнали + дієві алерти) та Failover між LLM-провайдерами.
+- **Інваріант сумісності та асинхронності:** Жодна зміна у Кейсі 4 не повинна ламати існуючі тести Кейсів 1–3 (`python -m unittest discover tests`) або знижувати метрики нижче порогів CI Quality Gates. Усі FastAPI `async def` ендпоінти використовують виключно асинхронні клієнти (`AsyncOpenAI`, `redis.asyncio`, `AsyncMCPStdioClient`), створені один раз у `lifespan` (жодного синхронного SDK чи `requests` всередині `async def`), а всі офлайн-тести підміняють модель через `app.dependency_overrides` без мережевих викликів.
+- **Інваріант PII-безпеки:** Персональні дані (зокрема українські телефони `+380`, 10-значні РНОКПП/ІПН, паспорти, IBAN, email) маскуються **і перед викликом моделі, і перед записом у логи, trace та кеш Redis**.
 
 ## 2. Правила проєктування інструментів (Tool Design)
 - **Принцип єдиної відповідальності (No God-Tools):** Кожен інструмент виконує рівно одну вузьку дію (`search_kb`, `verify_mrz_checksum`, `get_kyc_case`, `check_sanctions_aml`, `create_compliance_ticket`). Заборонено об'єднувати читання, перевірку та мутацію стану в один інструмент.

@@ -17,6 +17,7 @@ class StopReason(str, Enum):
     TOKEN_BUDGET_EXCEEDED = "token_budget_exceeded"
     COST_BUDGET_EXCEEDED = "cost_budget_exceeded"
     REQUEST_TIMEOUT = "request_timeout"
+    BLOCKED_PROMPT_INJECTION = "blocked_prompt_injection"
     LLM_ERROR = "llm_error"
 
 

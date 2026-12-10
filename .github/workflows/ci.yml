@@ -1,14 +1,17 @@
-name: AI Engineering CI - RAG & Agent System Quality Gates
+name: AI Engineering CI - Hardened Production System, RAG & Agent Gates
 
 on:
   push:
-    branches: [ main ]
   pull_request:
-    branches: [ main ]
 
 jobs:
-  test-and-eval:
+  test-and-eval-offline:
     runs-on: ubuntu-latest
+    env:
+      # Гарантуємо, що тести в CI ніколи не ходять у зовнішню мережу (dependency_overrides + FakeRedis + Mock Fallback)
+      OPENAI_API_KEY: "dummy_key"
+      USE_MOCK_FALLBACK: "true"
+      REDIS_USE_FAKEREDIS: "true"
 
     steps:
     - name: Checkout repository
@@ -25,38 +28,23 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Run Unit & Regression Tests (Cases 1, 2 & 3)
+    - name: Run All Unit, API (dependency_overrides), Security & Regression Tests (Cases 1–4, No Network)
       run: |
-        python -m unittest discover tests
+        python -m unittest discover tests -v
 
-    - name: Run Case 2 Step 1 - Ingestion & Chunking
+    - name: Run Case 2 Step 1 & Step 2 - Corpus Ingestion & Retrieval Benchmark
       run: |
         python src/run_step1.py
-
-    - name: Run Case 2 Step 2 - Retrieval Benchmark (Dense vs Hybrid vs Rerank)
-      run: |
         python src/eval_retrieval.py
 
     - name: Run Case 2 Step 4 - RAG Evals Suite & CI Quality Gates
-      env:
-        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'dummy_key' }}
-        USE_MOCK_FALLBACK: ${{ secrets.OPENAI_API_KEY == '' && 'true' || 'false' }}
       run: |
         python src/run_evals.py --ci-mode
 
-    - name: Run Case 3 - Agent System + MCP Server Evals & CI Quality Gates
-      env:
-        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'dummy_key' }}
-        USE_MOCK_FALLBACK: ${{ secrets.OPENAI_API_KEY == '' && 'true' || 'false' }}
+    - name: Run Case 3 & 4 - Agent System + Guardrails Evals (v3 Optimized) & CI Quality Gates
       run: |
-        python src/run_agent_evals.py --ci-mode
+        python src/run_agent_evals.py --prompt-version v3 --ci-mode
 
-    - name: Upload Evaluation Artifacts
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: rag-and-agent-evaluation-results
-        path: |
-          results/*.json
-          evals/results/*.json
-          data/manifest.json
+    - name: Enforce Tight Calibrated CI Regression Gates (Retrieval >= 95%, RAG >= 88-95%, Agent >= 92-95%)
+      run: |
+        python src/verify_ci_gates.py

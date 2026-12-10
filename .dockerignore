@@ -1,0 +1,17 @@
+.venv/
+.git/
+.github/
+.idea/
+.pytest_cache/
+__pycache__/
+**/__pycache__/
+*.pyc
+.env
+logs/
+data/kyc_registry.db
+data/agent_memory.json
+data/compliance_tickets.json
+data/feedback_log.jsonl
+data/feedback_eval_candidates.jsonl
+results/*_mock.json
+evals/results/*_mock.json

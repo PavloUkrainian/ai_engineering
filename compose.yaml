@@ -1,0 +1,46 @@
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      REDIS_FALLBACK_TO_MEMORY: "false"
+      DEFAULT_AGENT_PROMPT_VERSION: ${DEFAULT_AGENT_PROMPT_VERSION:-v3}
+      PROVIDER_MODEL: ${PROVIDER_MODEL:-gpt-4o-mini}
+      FALLBACK_MODEL: ${FALLBACK_MODEL:-gpt-4o-mini}
+      API_KEYS: ${API_KEYS:-kyc-dev-key-001,kyc-analyst-key-002,kyc-loadtest-key-003}
+      CACHE_TTL_SECONDS: ${CACHE_TTL_SECONDS:-3600}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-30}
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      DAILY_TOKEN_BUDGET_PER_KEY: ${DAILY_TOKEN_BUDGET_PER_KEY:-250000}
+      DAILY_USD_BUDGET_PER_KEY: ${DAILY_USD_BUDGET_PER_KEY:-0.50}
+    depends_on:
+      redis:
+        condition: service_healthy
+    volumes:
+      - api_logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  redis_data:
+  api_logs:

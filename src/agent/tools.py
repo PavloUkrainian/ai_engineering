@@ -27,6 +27,8 @@ from src.agent.faults import (
     TransientToolServiceError,
 )
 from src.agent.schemas import AgentLimits, ToolCallTrace
+from src.guardrails.injection import PromptInjectionGuard
+from src.guardrails.pii import PIIGuard
 from src.mcp_client import MCPClientError, MCPStdioClient, MCPToolTimeoutError
 from src.retriever import HybridRetriever, SearchMode
 
@@ -486,7 +488,21 @@ class ToolExecutor:
 
         chunk_items = []
         formatted_blocks = []
+        # У версії v3 застосовуємо Adaptive Score-Drop Pruning (зберігаємо топ-2, усі версійні пари та близькі за скором чанки)
+        if self.tools_version == "v3" and results:
+            top_sc = results[0].score
+            filtered_results = []
+            seen_bases = set()
+            for idx_r, ch_r in enumerate(results):
+                base_t = re.sub(r"\bv\d+(?:\.\d+)?\b", "", ch_r.doc_title.lower()).strip()
+                if idx_r < 2 or base_t in seen_bases or (ch_r.score >= top_sc * 0.75 and idx_r < 4):
+                    filtered_results.append(ch_r)
+                    seen_bases.add(base_t)
+            results = filtered_results
+
         for idx, ch in enumerate(results, 1):
+            doc_scan = PromptInjectionGuard.scan_and_sanitize_document(ch.text, doc_id=ch.doc_id)
+            safe_chunk_text = PIIGuard.mask_text(doc_scan.sanitized_text)
             chunk_items.append(
                 {
                     "chunk_id": ch.chunk_id,
@@ -496,12 +512,12 @@ class ToolExecutor:
                     "doc_type": ch.doc_type,
                     "version_date": ch.version_date,
                     "score": float(ch.score),
-                    "text": ch.text,
+                    "text": safe_chunk_text,
                 }
             )
             formatted_blocks.append(
                 f"[ фрагмент #{idx} | Документ: {ch.doc_title} | Розділ: {ch.section_title} | "
-                f"Тип: {ch.doc_type} | Дата редакції (version_date): {ch.version_date} ]\n{ch.text}"
+                f"Тип: {ch.doc_type} | Дата редакції (version_date): {ch.version_date} ]\n{safe_chunk_text}"
             )
 
         untrusted_block = (
@@ -616,6 +632,7 @@ class ToolExecutor:
         limits: AgentLimits,
         fault_injector: Optional[FaultInjector] = None,
         confirmation_callback: Optional[ConfirmationCallback] = None,
+        ephemeral_rnokpps: Optional[List[str]] = None,
     ) -> Tuple[str, ToolCallTrace, Optional[Dict[str, Any]]]:
         """
         Виконує інструмент із повною валідацією, контролем HITL, ретраями та перевіркою вихідної схеми.
@@ -686,9 +703,23 @@ class ToolExecutor:
 
         reg = self.tools[tool_name]
 
+        # Якщо запит містив замаскований РНОКПП `[UA_RNOKPP_REDACTED]`, дозволяємо локальному калькулятору
+        # перевірити контрольну суму в RAM без передачі сирих цифр у LLM чи в trace/логи
+        resolved_rnokpp: Optional[str] = None
+        if (
+            tool_name == "verify_mrz_checksum"
+            and parsed_dict.get("check_type") == "rnokpp"
+            and "[UA_RNOKPP_REDACTED]" in str(parsed_dict.get("value", ""))
+            and ephemeral_rnokpps
+        ):
+            resolved_rnokpp = ephemeral_rnokpps[0]
+            validation_candidate = dict(parsed_dict, value=resolved_rnokpp)
+        else:
+            validation_candidate = parsed_dict
+
         # 1. Валідація вхідних аргументів за Pydantic InputSchema
         try:
-            validated_input = reg.input_schema.model_validate(parsed_dict)
+            validated_input = reg.input_schema.model_validate(validation_candidate)
         except ValidationError as exc:
             err_details = "; ".join(
                 f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in exc.errors()
@@ -916,6 +947,9 @@ class ToolExecutor:
             return msg, trace, None
 
         output_dict = validated_output.model_dump(exclude_none=True)
+        if resolved_rnokpp is not None and output_dict.get("check_type") == "rnokpp":
+            output_dict["value"] = "[UA_RNOKPP_REDACTED]"
+        output_dict = PIIGuard.redact_structure(output_dict)
 
         # Позначаємо 403 ACCESS_DENIED у trace для прозорого моніторингу безпеки
         error_type: Optional[str] = None
@@ -954,7 +988,7 @@ class ToolExecutor:
             tool_name=tool_name,
             via_mcp=reg.via_mcp,
             is_side_effect=reg.requires_confirmation,
-            raw_arguments=validated_input.model_dump(),
+            raw_arguments=PIIGuard.redact_structure(parsed_dict if resolved_rnokpp else validated_input.model_dump()),
             input_valid=True,
             output_schema_valid=True,
             confirmation_required=reg.requires_confirmation,
@@ -964,8 +998,8 @@ class ToolExecutor:
             retries_attempted=retries_used,
             fault_injected=fault_tag,
             error_type=error_type,
-            error_message=error_msg,
+            error_message=PIIGuard.mask_text(error_msg) if error_msg else None,
             latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-            output_preview=msg[:240],
+            output_preview=PIIGuard.mask_text(msg[:240]),
         )
         return msg, trace, side_effect_meta

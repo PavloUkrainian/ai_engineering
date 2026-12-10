@@ -27,8 +27,11 @@ def _utc_now() -> datetime:
 
 
 def _contains_raw_pii(text: str) -> bool:
-    """Перевіряє, чи містить текст сирі персональні ідентифікатори (10-значний РНОКПП, 9-значна ID-картка, серія паспорта)."""
-    # 9 або 10 цифр підряд (ID-картка / РНОКПП) або серія паспорта-книжечки типу ЕР 492018
+    """Перевіряє, чи містить текст сирі персональні ідентифікатори (РНОКПП, телефон +380, ID-картка, паспорт, IBAN, email)."""
+    from src.guardrails.pii import PIIGuard
+
+    if PIIGuard.inspect_and_mask(text).pii_found:
+        return True
     if re.search(r"\b\d{9,10}\b", text):
         return True
     if re.search(r"\b[А-ЯІЇЄҐA-Z]{2}\s?\d{6}\b", text):
