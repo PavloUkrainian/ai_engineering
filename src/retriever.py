@@ -134,6 +134,7 @@ class HybridRetriever:
 
         # Dense кандидати
         query_vector = self.embedding_client.get_embedding(query)
+        query_is_mock = getattr(self.embedding_client, "last_query_was_mock", False)
         dense_results = self.vector_store.search(
             query_vector=query_vector,
             top_k=candidate_pool_size,
@@ -148,21 +149,24 @@ class HybridRetriever:
         )
 
         # 3. Weighted Reciprocal Rank Fusion (RRF)
-        # Враховує міжмовну природу корпусу (UA запити -> EN/UA документи)
+        # Враховує міжмовну природу корпусу (UA запити -> EN/UA документи).
+        # Якщо запит отримав офлайн-ембеддінг (CI без мережі), уникаємо змішування несумісних векторних просторів.
+        eff_dense_w = 0.25 if query_is_mock else self.dense_weight
+        eff_bm25_w = 2.5 if query_is_mock else self.bm25_weight
         rrf_scores: Dict[str, float] = {}
         chunk_map: Dict[str, SearchResult] = {}
         dense_scores: Dict[str, float] = {}
 
         for rank, res in enumerate(dense_results, 1):
-            rrf_scores[res.chunk_id] = rrf_scores.get(res.chunk_id, 0.0) + (self.dense_weight / (self.rrf_constant + rank))
+            rrf_scores[res.chunk_id] = rrf_scores.get(res.chunk_id, 0.0) + (eff_dense_w / (self.rrf_constant + rank))
             chunk_map[res.chunk_id] = res
-            dense_scores[res.chunk_id] = res.score
+            dense_scores[res.chunk_id] = None if query_is_mock else res.score
 
         for rank, res in enumerate(bm25_results, 1):
-            rrf_scores[res.chunk_id] = rrf_scores.get(res.chunk_id, 0.0) + (self.bm25_weight / (self.rrf_constant + rank))
+            rrf_scores[res.chunk_id] = rrf_scores.get(res.chunk_id, 0.0) + (eff_bm25_w / (self.rrf_constant + rank))
             if res.chunk_id not in chunk_map:
                 chunk_map[res.chunk_id] = res
-                dense_scores[res.chunk_id] = 0.0
+                dense_scores[res.chunk_id] = None if query_is_mock else 0.0
 
         # Сортування за RRF скором
         sorted_chunks = sorted(rrf_scores.items(), key=lambda x: x[1], reverse=True)

@@ -1,0 +1,43 @@
+{
+  "version": "v1",
+  "description": "Базові описи інструментів комплаєнс-агента (Baseline v1)",
+  "tools": {
+    "search_kb": {
+      "description": "Пошук інформації у нормативній базі документів DocAI та KYC (ICAO, НБУ, FATF, технічні регламенти).",
+      "parameters_descriptions": {
+        "query": "Пошуковий запит.",
+        "top_k": "Кількість результатів пошуку.",
+        "doc_type": "Необов'язковий фільтр за типом документа (standard, regulation, policy, technical_guide)."
+      }
+    },
+    "verify_mrz_checksum": {
+      "description": "Перевірка контрольної суми рядка MRZ або податкового номера РНОКПП.",
+      "parameters_descriptions": {
+        "check_type": "Тип перевірки: mrz_field або rnokpp.",
+        "value": "Значення поля документа або 10-значний номер РНОКПП.",
+        "expected_check_digit": "Очікувана контрольна цифра (0-9) для mrz_field."
+      }
+    },
+    "get_kyc_case": {
+      "description": "Отримати інформацію про клієнтський кейс верифікації з бази KYC за номером кейсу.",
+      "parameters_descriptions": {
+        "case_id": "Ідентифікатор кейсу у форматі KYC-YYYY-NNN."
+      }
+    },
+    "check_sanctions_aml": {
+      "description": "Перевірити клієнта або код у базі санкцій та PEP.",
+      "parameters_descriptions": {
+        "subject_code": "Код суб'єкта перевірки (наприклад, SUBJ-101) або ім'я/назва."
+      }
+    },
+    "create_compliance_ticket": {
+      "description": "Створити тікет ескалації у системі комплаєнсу.",
+      "parameters_descriptions": {
+        "case_id": "Ідентифікатор кейсу KYC.",
+        "severity": "Рівень критичності (low, medium, high, critical).",
+        "reason": "Опис причини створення тікета.",
+        "idempotency_key": "Необов'язковий ключ ідемпотентності."
+      }
+    }
+  }
+}

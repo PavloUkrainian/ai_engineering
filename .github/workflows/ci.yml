@@ -1,4 +1,4 @@
-name: AI Engineering CI - RAG Evals & Quality Gates
+name: AI Engineering CI - RAG & Agent System Quality Gates
 
 on:
   push:
@@ -25,30 +25,38 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Run Unit & Regression Tests (Steps 1-4)
+    - name: Run Unit & Regression Tests (Cases 1, 2 & 3)
       run: |
         python -m unittest discover tests
 
-    - name: Run Step 1 - Ingestion & Chunking
+    - name: Run Case 2 Step 1 - Ingestion & Chunking
       run: |
         python src/run_step1.py
 
-    - name: Run Step 2 - Retrieval Benchmark (Dense vs Hybrid vs Rerank)
+    - name: Run Case 2 Step 2 - Retrieval Benchmark (Dense vs Hybrid vs Rerank)
       run: |
         python src/eval_retrieval.py
 
-    - name: Run Step 4 - RAG Evals Suite & CI Quality Gates
+    - name: Run Case 2 Step 4 - RAG Evals Suite & CI Quality Gates
       env:
         OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'dummy_key' }}
         USE_MOCK_FALLBACK: ${{ secrets.OPENAI_API_KEY == '' && 'true' || 'false' }}
       run: |
         python src/run_evals.py --ci-mode
 
+    - name: Run Case 3 - Agent System + MCP Server Evals & CI Quality Gates
+      env:
+        OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'dummy_key' }}
+        USE_MOCK_FALLBACK: ${{ secrets.OPENAI_API_KEY == '' && 'true' || 'false' }}
+      run: |
+        python src/run_agent_evals.py --ci-mode
+
     - name: Upload Evaluation Artifacts
       if: always()
       uses: actions/upload-artifact@v4
       with:
-        name: rag-evaluation-results
+        name: rag-and-agent-evaluation-results
         path: |
           results/*.json
+          evals/results/*.json
           data/manifest.json

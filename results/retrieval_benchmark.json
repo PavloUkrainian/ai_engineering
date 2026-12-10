@@ -6,7 +6,7 @@
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
     "mrr": 1.0,
-    "mean_latency_ms": 0.39
+    "mean_latency_ms": 0.43
   },
   "hybrid": {
     "mode": "hybrid",
@@ -15,7 +15,7 @@
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
     "mrr": 1.0,
-    "mean_latency_ms": 0.56
+    "mean_latency_ms": 0.6
   },
   "hybrid_rerank": {
     "mode": "hybrid_rerank",
@@ -24,6 +24,6 @@
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
     "mrr": 0.967,
-    "mean_latency_ms": 0.58
+    "mean_latency_ms": 0.59
   }
 }

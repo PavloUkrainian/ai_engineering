@@ -1,4 +1,4 @@
-.PHONY: run step1 rag step1-rag step2-rag step3-rag step4-rag evals test clean
+.PHONY: run agent chat mcp-server agent-evals case1 step1 rag step1-rag step2-rag step3-rag step4-rag evals test clean
 
 PYTHON = ./.venv/bin/python
 PIP = ./.venv/bin/pip
@@ -14,9 +14,29 @@ PIP = ./.venv/bin/pip
 # Ціль install викликає створення .venv
 install: .venv
 
-# run залежить від .venv: якщо .venv немає, make спочатку створить його!
+# run (за замовчуванням запускає актуальний Кейс 3: Agent System + локальний MCP-сервер однією командою)
 run: .venv
 	$(PYTHON) main.py
+
+# agent: Запуск наскрізної демонстрації Кейсу 3 (Agent + MCP Server + Memory + Feedback)
+agent: .venv
+	$(PYTHON) main.py --agent
+
+# chat: Інтерактивний CLI-діалог з агентом (з живим підтвердженням HITL [y/N] та /feedback)
+chat: .venv
+	$(PYTHON) main.py --interactive
+
+# mcp-server: Окремий запуск власного MCP-сервера (JSON-RPC 2.0 over stdio)
+mcp-server: .venv
+	$(PYTHON) -m src.mcp_server
+
+# agent-evals: Запуск набору з 21 детермінованої задачі оцінювання агента (з trace та перевіркою Quality Gates)
+agent-evals: .venv
+	$(PYTHON) src/run_agent_evals.py --ci-mode
+
+# case1: Запуск повної сітки експериментів Кейсу 1 (Вилучення структурованих даних з OCR)
+case1: .venv
+	$(PYTHON) main.py --case1
 
 # rag: Запуск повного наскрізного циклу Кейсу 2 (RAG & Evals: Кроки 1-4)
 rag: .venv
@@ -42,12 +62,13 @@ step3-rag: .venv
 step4-rag: .venv
 	$(PYTHON) src/run_evals.py
 
-# evals: Запуск повної оцінки з перевіркою Quality Gates для CI
+# evals: Запуск повної оцінки RAG + Agent з перевіркою Quality Gates для CI
 evals: .venv
 	$(PYTHON) src/run_evals.py --ci-mode
+	$(PYTHON) src/run_agent_evals.py --ci-mode
 
 test: .venv
 	$(PYTHON) -m unittest discover tests
 
 clean:
-	rm -rf __pycache__ src/__pycache__ .pytest_cache
+	rm -rf __pycache__ src/__pycache__ src/agent/__pycache__ evals/__pycache__ tests/__pycache__ .pytest_cache

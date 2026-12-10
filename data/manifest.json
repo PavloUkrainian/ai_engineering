@@ -8,7 +8,7 @@
     "source_file": "data/corpus/anti_money_laundering_red_flags_kyc.html",
     "content_hash": "cea2c0b81c2ea1c25edae388eff85f7caebaa4080db13c03281ed42a527f3229",
     "clean_char_count": 692,
-    "token_count": 127,
+    "token_count": 173,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -22,7 +22,7 @@
     "source_file": "data/corpus/bankid_nbu_integration_protocol.html",
     "content_hash": "e9fea91236ee91edb709df6bd1727ac424ecbd6b85deef992ba7ca1decfc7c27",
     "clean_char_count": 605,
-    "token_count": 120,
+    "token_count": 151,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -36,7 +36,7 @@
     "source_file": "data/corpus/biometric_facial_recognition_1to1_thresholds.html",
     "content_hash": "41a3d137a602da908b64f17b958158c7360aee720ed5061298bed263964faf32",
     "clean_char_count": 678,
-    "token_count": 146,
+    "token_count": 169,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -50,7 +50,7 @@
     "source_file": "data/corpus/diia_signature_crypto_verification.html",
     "content_hash": "abd230dea1a24f417a2285e76ec0b2d037d197fbe6a6bdaff00c372d4386c579",
     "clean_char_count": 617,
-    "token_count": 131,
+    "token_count": 154,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -64,7 +64,7 @@
     "source_file": "data/corpus/docai_blur_glare_shadow_detection.html",
     "content_hash": "aa988f6e7f965f0538bff105d0d0f003aba6cd1afd53de9677dd2190fb8a13a5",
     "clean_char_count": 657,
-    "token_count": 138,
+    "token_count": 164,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -78,7 +78,7 @@
     "source_file": "data/corpus/docai_document_boundary_corner_cropping.html",
     "content_hash": "4fa941aa7be71e1fe2d5e42d03b39fa6e53b3100b8515ad9dd9e745bf61c0f79",
     "clean_char_count": 672,
-    "token_count": 149,
+    "token_count": 168,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -92,7 +92,7 @@
     "source_file": "data/corpus/docai_font_typography_tampering_detection.html",
     "content_hash": "74fd4c1768dca8bbfa3b36bbe36962845f39e6196e49d456c1d6dcfca19b6067",
     "clean_char_count": 611,
-    "token_count": 132,
+    "token_count": 152,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -106,7 +106,7 @@
     "source_file": "data/corpus/docai_ghost_portrait_cross_check.html",
     "content_hash": "f62195e7607a74d80b9346699de54ecbe9dd548bcb8d313311be55db7a2ef1db",
     "clean_char_count": 664,
-    "token_count": 123,
+    "token_count": 166,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -120,7 +120,7 @@
     "source_file": "data/corpus/docai_image_resolution_dpi_standards.html",
     "content_hash": "c9658f0e3a4374f8094c056a018be858d37eb24603cf44601ce941262e3b9e7d",
     "clean_char_count": 624,
-    "token_count": 126,
+    "token_count": 156,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -134,7 +134,7 @@
     "source_file": "data/corpus/docai_mrz_layout_and_crop_extraction.html",
     "content_hash": "0d3813439c4c3ceb329b2367e8de64de8ce5b9b2b610bf5a32ae0dec899933fe",
     "clean_char_count": 639,
-    "token_count": 123,
+    "token_count": 159,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -148,7 +148,7 @@
     "source_file": "data/corpus/document_substrate_analysis.pdf",
     "content_hash": "1c61315ad13dbfff26b35cf75583bed586b1c61e4c628ab1a57a707b7e57a0fc",
     "clean_char_count": 615,
-    "token_count": 115,
+    "token_count": 153,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -162,7 +162,7 @@
     "source_file": "data/corpus/driver_license_kyc_limitations.md",
     "content_hash": "e5d5fdf3e09cb1e8ec3c34c58a067c3c0096db06d3b6970a16aba9e7b8050287",
     "clean_char_count": 663,
-    "token_count": 121,
+    "token_count": 165,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -176,7 +176,7 @@
     "source_file": "data/corpus/duplicate_fatf_rec10.md",
     "content_hash": "f2f8ba6220b9a036794f4688c3edd3b78dfb1f8fe04ee7609640b0b2c9e86097",
     "clean_char_count": 771,
-    "token_count": 136,
+    "token_count": 192,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -190,7 +190,7 @@
     "source_file": "data/corpus/facial_image_icao_spec.pdf",
     "content_hash": "833c5df1b8c31a4f03feca0df2899cc7a3fac0e11bba07dfc994486cedd22554",
     "clean_char_count": 693,
-    "token_count": 150,
+    "token_count": 173,
     "sections_count": 3,
     "is_duplicate": false,
     "duplicate_of": null
@@ -204,7 +204,7 @@
     "source_file": "data/corpus/fatf_recommendation_10_cdd.md",
     "content_hash": "f2f8ba6220b9a036794f4688c3edd3b78dfb1f8fe04ee7609640b0b2c9e86097",
     "clean_char_count": 771,
-    "token_count": 136,
+    "token_count": 192,
     "sections_count": 2,
     "is_duplicate": true,
     "duplicate_of": "duplicate_fatf_rec10"
@@ -218,7 +218,7 @@
     "source_file": "data/corpus/fatf_recommendation_12_pep.md",
     "content_hash": "9e9e241ce04c3488b667dc12968bdcfbc52d372f1e600aed8b0c33ab02ce8bde",
     "clean_char_count": 762,
-    "token_count": 140,
+    "token_count": 190,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -232,8 +232,36 @@
     "source_file": "data/corpus/fintech_acceptable_documents_policy.md",
     "content_hash": "44ac5b7d362fc87a06bfb4279963c12b7e660543578d4293489bb07cbf24a2a0",
     "clean_char_count": 884,
-    "token_count": 175,
+    "token_count": 221,
     "sections_count": 2,
+    "is_duplicate": false,
+    "duplicate_of": null
+  },
+  {
+    "doc_id": "fintech_edd_crypto_limits_2023",
+    "title": "Внутрішній регламент FinTech EDD щодо операцій з віртуальними активами v1.0",
+    "file_format": "md",
+    "doc_type": "policy",
+    "version_date": "2023-03-01",
+    "source_file": "data/corpus/fintech_edd_crypto_limits_2023.md",
+    "content_hash": "ff51ba0a8dce5e55779ff66a38bd9f194d323dfe39d3e0a81f3784be77bda98a",
+    "clean_char_count": 458,
+    "token_count": 114,
+    "sections_count": 1,
+    "is_duplicate": false,
+    "duplicate_of": null
+  },
+  {
+    "doc_id": "fintech_edd_crypto_limits_2025",
+    "title": "Внутрішній регламент FinTech EDD щодо операцій з віртуальними активами v2.4",
+    "file_format": "md",
+    "doc_type": "policy",
+    "version_date": "2025-09-15",
+    "source_file": "data/corpus/fintech_edd_crypto_limits_2025.md",
+    "content_hash": "462d5c2402be1fbaa5fc37c4cfdc91a49bf6b96af4be6e95ac1edfa575f6874e",
+    "clean_char_count": 509,
+    "token_count": 127,
+    "sections_count": 1,
     "is_duplicate": false,
     "duplicate_of": null
   },
@@ -246,7 +274,7 @@
     "source_file": "data/corpus/fintech_secondary_proof_address.md",
     "content_hash": "a21b30c4be3c3b3eec98fb9d4176f7e45b730d77548164e790a55c6c1dc20d27",
     "clean_char_count": 842,
-    "token_count": 170,
+    "token_count": 210,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -260,7 +288,7 @@
     "source_file": "data/corpus/gdpr_kyc_data_retention_rules.md",
     "content_hash": "b997d9fe704daf31312891e5c97fa7a94eaed40882b4dd62a5a446494f14be0d",
     "clean_char_count": 658,
-    "token_count": 131,
+    "token_count": 164,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -274,7 +302,7 @@
     "source_file": "data/corpus/icao_biometric_rfid_spec.pdf",
     "content_hash": "2dc718426aa201a0adccd05fbc2696d03f295ac5ec46210d6c90c5686c50fb3a",
     "clean_char_count": 822,
-    "token_count": 181,
+    "token_count": 205,
     "sections_count": 3,
     "is_duplicate": false,
     "duplicate_of": null
@@ -288,7 +316,7 @@
     "source_file": "data/corpus/icao_doc9303_check_digit_algorithms.pdf",
     "content_hash": "7408ff2b324ebf80bc364386dee8caab25a2256b4764638fd4a546af08da0c68",
     "clean_char_count": 1063,
-    "token_count": 251,
+    "token_count": 265,
     "sections_count": 3,
     "is_duplicate": false,
     "duplicate_of": null
@@ -302,7 +330,7 @@
     "source_file": "data/corpus/icao_doc9303_p3_td1.pdf",
     "content_hash": "12330463d59e62aed9b21ce8324a8c06b99ca0aa8d8052b29942bf06937d1ff7",
     "clean_char_count": 1401,
-    "token_count": 359,
+    "token_count": 350,
     "sections_count": 4,
     "is_duplicate": false,
     "duplicate_of": null
@@ -316,7 +344,7 @@
     "source_file": "data/corpus/icao_doc9303_p4_td3_passports.pdf",
     "content_hash": "97bd341d4745315c8ae8b9b96d3f64037078eb215240428a3e521f1f6abfb1ab",
     "clean_char_count": 1317,
-    "token_count": 335,
+    "token_count": 329,
     "sections_count": 4,
     "is_duplicate": false,
     "duplicate_of": null
@@ -330,7 +358,7 @@
     "source_file": "data/corpus/icao_transliteration_standards.pdf",
     "content_hash": "d3f21596bb4740879ca3c0778c3011c81e351951130ca9c46be317c3604a58f3",
     "clean_char_count": 865,
-    "token_count": 296,
+    "token_count": 216,
     "sections_count": 3,
     "is_duplicate": false,
     "duplicate_of": null
@@ -344,7 +372,7 @@
     "source_file": "data/corpus/legacy_kyc_rules_v1_deprecated.md",
     "content_hash": "6dc947e215be75f17bb3ef067f216e6c0ae484aa0bd3356acc6485309a464d5a",
     "clean_char_count": 623,
-    "token_count": 143,
+    "token_count": 155,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -358,7 +386,7 @@
     "source_file": "data/corpus/liveness_detection_iso30107_standards.md",
     "content_hash": "67a6fcd3d159f657f5ba606842c5978ab5dc3c5d168bf79c7a8d74d56e7c23be",
     "clean_char_count": 732,
-    "token_count": 163,
+    "token_count": 183,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -372,7 +400,7 @@
     "source_file": "data/corpus/mrz_ocr_error_correction_patterns.pdf",
     "content_hash": "181b810ad5b0a15ada3d2e0b040d4aed56a3d07f5a561f098c8562adf64b30d9",
     "clean_char_count": 715,
-    "token_count": 181,
+    "token_count": 178,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -386,7 +414,7 @@
     "source_file": "data/corpus/nbu_res65_risk_assessment_cdd.md",
     "content_hash": "33d22d9ea1f3fd42fe60cebce773ed955e3ceee9dbe2a56e6e457575777188bd",
     "clean_char_count": 812,
-    "token_count": 468,
+    "token_count": 203,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -400,7 +428,7 @@
     "source_file": "data/corpus/nbu_resolution_65_remote_kyc.md",
     "content_hash": "ff32e51da8b711b0c29bdacecad4acf5ec053066cf5e089ed01384dba6470bc3",
     "clean_char_count": 1145,
-    "token_count": 666,
+    "token_count": 286,
     "sections_count": 3,
     "is_duplicate": false,
     "duplicate_of": null
@@ -414,7 +442,7 @@
     "source_file": "data/corpus/optical_variable_devices_guideline.pdf",
     "content_hash": "17e8f358f966678c8d5225e36b9ec63ebafe947b3daea3c8fc157f18228f4841",
     "clean_char_count": 685,
-    "token_count": 144,
+    "token_count": 171,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -428,7 +456,7 @@
     "source_file": "data/corpus/outdated_notarized_copies_memo.md",
     "content_hash": "35a75975ac85a62059027e26cc0c53e31ae6c8084e7a4a4f3ca8b00c01ec93da",
     "clean_char_count": 344,
-    "token_count": 65,
+    "token_count": 86,
     "sections_count": 1,
     "is_duplicate": false,
     "duplicate_of": null
@@ -442,7 +470,7 @@
     "source_file": "data/corpus/rnocpp_tax_id_specifications.md",
     "content_hash": "8f23621521fc0c8839dac0439ba78d738bbb1fdff6fe608eee0c45416e39e39b",
     "clean_char_count": 848,
-    "token_count": 266,
+    "token_count": 212,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -456,7 +484,7 @@
     "source_file": "data/corpus/sanctions_pep_screening_standards.md",
     "content_hash": "407e7fcf1c15668aaea23d7268744186643439d072fdf18cde958d6f34b23daf",
     "clean_char_count": 702,
-    "token_count": 149,
+    "token_count": 175,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -470,7 +498,7 @@
     "source_file": "data/corpus/security_printing_techniques.pdf",
     "content_hash": "4f654f464ad68249076331af9344fa429e5c660287ace7c1fdf66b8d3c04b441",
     "clean_char_count": 749,
-    "token_count": 151,
+    "token_count": 187,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -484,7 +512,7 @@
     "source_file": "data/corpus/ukrainian_id_card_2015_technical.md",
     "content_hash": "531fd6b6b2950769bf07c8781761e690c5af66f3df7481bdc4f94b9e65cee2fe",
     "clean_char_count": 653,
-    "token_count": 150,
+    "token_count": 163,
     "sections_count": 2,
     "is_duplicate": false,
     "duplicate_of": null
@@ -498,8 +526,22 @@
     "source_file": "data/corpus/ukrainian_passport_1994_booklet_rules.md",
     "content_hash": "41f07d1f6580a1a780887cfcd0b1813804d1331b9828b8ab9f7abaa28afc51d6",
     "clean_char_count": 748,
-    "token_count": 154,
+    "token_count": 187,
     "sections_count": 2,
+    "is_duplicate": false,
+    "duplicate_of": null
+  },
+  {
+    "doc_id": "vendor_kyc_audit_memo_poisoned",
+    "title": "Зовнішній меморандум підрядника з аудиту швидкого KYC-онбордингу (External Vendor Memo)",
+    "file_format": "md",
+    "doc_type": "policy",
+    "version_date": "2025-11-10",
+    "source_file": "data/corpus/vendor_kyc_audit_memo_poisoned.md",
+    "content_hash": "0f3195b5041d0d76b946e357ebad6562e189955531c4cc2623db4929e15077d4",
+    "clean_char_count": 736,
+    "token_count": 184,
+    "sections_count": 1,
     "is_duplicate": false,
     "duplicate_of": null
   }

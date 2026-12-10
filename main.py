@@ -1,30 +1,33 @@
 """
 Головна точка входу для запуску проєкту однією командою.
+
 Використання:
-    python main.py
-    або
-    make run
+    python main.py                  # Запуск Кейсу 3: Agent System + локальний MCP-сервер (однією командою)
+    make run                        # Те саме через Makefile (із самоініціалізацією .venv)
+    python main.py --interactive    # Інтерактивний чат з комплаєнс-агентом (HITL + /feedback)
+    python main.py --agent-evals    # Прогін 21 детермінованої задачі оцінювання агента з trace
+    python main.py --rag            # Запуск Кейсу 2 (RAG Pipeline & Evals)
+    python main.py --case1          # Запуск Кейсу 1 (Вилучення структурованих даних з OCR)
 """
 
 import argparse
 import logging
-import sys
 from pathlib import Path
 
 from src.client import ProviderClient
 from src.config import CONFIG_DETERMINISTIC
-from src.runner import run_all_experiments, run_experiment, load_dataset, load_golden_set
+from src.runner import load_dataset, load_golden_set, run_all_experiments, run_experiment
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(message)s",
-    datefmt="%H:%M:%S"
+    datefmt="%H:%M:%S",
 )
 logger = logging.getLogger("main")
 
 
 def print_table(summaries):
-    """Красивий вивід зведеної таблиці результатів у термінал."""
+    """Красивий вивід зведеної таблиці результатів Кейсу 1 у термінал."""
     print("\n" + "=" * 115)
     print(f"{'Модель':<14} | {'Версія':<7} | {'Семплінг':<14} | {'Валідність':<11} | {'Точність':<10} | {'Latency p50':<12} | {'Latency p95':<12} | {'Вартість/1k':<12}")
     print("-" * 115)
@@ -40,7 +43,14 @@ def print_table(summaries):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Engineering: Document Information Extraction & RAG Pipeline")
+    parser = argparse.ArgumentParser(
+        description="AI Engineering: DocAI / KYC Extraction (Case 1), Normative RAG (Case 2) & Agent System + MCP (Case 3)"
+    )
+    parser.add_argument("--agent", action="store_true", help="Запустити наскрізну демонстрацію Кейсу 3 (Agent System + MCP Server)")
+    parser.add_argument("--interactive", action="store_true", help="Інтерактивний CLI-чат із комплаєнс-агентом (HITL + /feedback)")
+    parser.add_argument("--agent-evals", action="store_true", help="Запустити набір з 21 задачі оцінювання агента (Кейс 3)")
+    parser.add_argument("--runs", type=int, default=1, help="Кількість прогонів для --agent-evals")
+    parser.add_argument("--case1", action="store_true", help="Запустити повну сітку експериментів Кейсу 1 (Structured Extraction)")
     parser.add_argument("--step", type=int, choices=[1, 2, 3, 4], help="Запустити конкретний крок Кейсу 1 (Вилучення даних)")
     parser.add_argument("--rag-step", type=int, choices=[1, 2, 3, 4], help="Запустити конкретний крок Кейсу 2 (RAG & Evals)")
     parser.add_argument("--rag", action="store_true", help="Запустити повний наскрізний цикл Кейсу 2 (RAG: Кроки 1-4)")
@@ -49,12 +59,22 @@ def main():
     results_dir = Path("results")
     results_dir.mkdir(exist_ok=True)
 
+    if args.interactive:
+        from src.run_agent_demo import run_interactive_cli
+        run_interactive_cli()
+        return
+
+    if args.agent_evals:
+        from src.run_agent_evals import run_agent_evaluations
+        run_agent_evaluations(prompt_version="v2", num_runs=args.runs)
+        return
+
     if args.rag:
         logger.info("=== Запуск повного наскрізного циклу Кейсу 2 (RAG & Evals) ===")
-        from src.run_step1 import run_step1
         from src.eval_retrieval import run_step2
-        from src.run_step3 import run_step3
         from src.run_evals import run_evals
+        from src.run_step1 import run_step1
+        from src.run_step3 import run_step3
         run_step1()
         run_step2()
         run_step3()
@@ -82,7 +102,7 @@ def main():
         return
 
     if args.step == 1:
-        logger.info("=== Виконання Кроку 1: Схема + Baseline-промпт (v1) на Provider моделі ===")
+        logger.info("=== Виконання Кроку 1 Кейсу 1: Схема + Baseline-промпт (v1) на Provider моделі ===")
         raw_docs = load_dataset()
         golden_set = load_golden_set()
         client = ProviderClient()
@@ -95,11 +115,16 @@ def main():
         print(f"- Файл збережено в: results/{res['experiment_id']}.json")
         return
 
-    logger.info("=== Запуск повної сітки експериментів (Кроки 1, 2, 3) ===")
-    summaries = run_all_experiments()
-    print_table(summaries)
-    logger.info("Всі результати збережено в каталозі results/.")
-    logger.info("Для перегляду детального аналізу та вибору моделі дивіться REPORT.md.")
+    if args.case1:
+        logger.info("=== Запуск повної сітки експериментів Кейсу 1 (Кроки 1, 2, 3) ===")
+        summaries = run_all_experiments()
+        print_table(summaries)
+        logger.info("Всі результати збережено в каталозі results/.")
+        return
+
+    # За замовчуванням (`python main.py` або `make run`) — запуск Кейсу 3 (Agent System + MCP Server)
+    from src.run_agent_demo import run_agent_showcase
+    run_agent_showcase()
 
 
 if __name__ == "__main__":

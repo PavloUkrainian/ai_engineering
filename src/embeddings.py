@@ -33,6 +33,7 @@ class EmbeddingClient:
         self.cache: Dict[str, List[float]] = self._load_cache()
         self.client: Optional[OpenAI] = None
         self.last_query_was_mock: bool = False
+        self._api_unavailable: bool = False
 
         api_key = settings.openai_api_key or os.getenv("OPENAI_API_KEY")
         if api_key and not api_key.startswith("your_") and api_key not in ("dummy", "dummy_key") and not settings.use_mock_fallback:
@@ -115,7 +116,7 @@ class EmbeddingClient:
         # 3. Генерація через OpenAI API
         computed_embeddings: List[List[float]] = []
         used_real_api = False
-        if self.client is not None and not settings.use_mock_fallback:
+        if self.client is not None and not settings.use_mock_fallback and not self._api_unavailable:
             try:
                 # Батчі по 50 текстів
                 batch_size = 50
@@ -130,6 +131,7 @@ class EmbeddingClient:
                 used_real_api = True
             except Exception as e:
                 logger.warning(f"Збій OpenAI Embeddings API ({e}). Перехід на офлайн-ембеддінги.")
+                self._api_unavailable = True
                 computed_embeddings = [self._deterministic_mock_embedding(t) for t in missing_texts]
         else:
             computed_embeddings = [self._deterministic_mock_embedding(t) for t in missing_texts]

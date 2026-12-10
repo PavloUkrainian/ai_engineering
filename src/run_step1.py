@@ -30,7 +30,7 @@ def run_step1():
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     # 1. Перевірка або створення корпусу документів
-    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 30:
+    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 39:
         logger.info("📁 Створення корпусу документів...")
         build_corpus()
     else:
