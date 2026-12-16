@@ -820,13 +820,16 @@ class TestCase4HardenedProductionAPI(unittest.IsolatedAsyncioTestCase):
             self.mock_llm.stream_chat_step = orig_fn  # type: ignore[method-assign]
 
     async def test_demo_console_ui_served_offline_ready(self) -> None:
-        """Інтерактивна веб-консоль демонстрації (GET / та GET /demo) працює без зовнішніх CDN."""
-        for route in ("/", "/demo"):
+        """Інтерактивна веб-консоль демонстрації (GET / та /demo) і слайди (/slides) працюють без зовнішніх CDN."""
+        for route in ("/", "/demo", "/slides"):
             resp = await self.client.get(route)
             self.assertEqual(resp.status_code, 200)
             self.assertIn("text/html", resp.headers.get("content-type", ""))
             self.assertIn("DocAI &amp; KYC Compliance Platform", resp.text)
             self.assertNotIn("https://cdn.", resp.text)
+        shot = await self.client.get("/demo_screenshots/01_live_sse_mcp_rag_trace.png")
+        self.assertEqual(shot.status_code, 200)
+        self.assertEqual(shot.headers.get("content-type"), "image/png")
 
     async def test_unified_ocr_intake_blocks_1_to_4_pii_and_rag_mcp(self) -> None:
         """Наскрізний ендпоінт POST /extract об'єднує Блоки 1–4 з маскуванням PII до LLM і до trace."""

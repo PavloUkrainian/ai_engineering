@@ -176,6 +176,10 @@ class MockAgentLLMClient:
         tool_messages = [m for m in messages[last_user_idx + 1 :] if m.get("role") == "tool"]
         in_tokens = max(50, sum(len(str(m.get("content", ""))) for m in messages) // 4)
 
+        # Блок 1 під уніфікованим API-шлюзом: детермінована екстракція ExtractedDocument у mock-режимі
+        if not tools and "ExtractedDocument" in system_text:
+            return self._handle_mock_ocr_extraction(system_text, user_query, in_tokens)
+
         # Якщо інструменти вже відпрацювали — синтезуємо фінальну або наступну відповідь
         if tool_messages:
             return self._handle_after_tools(system_text, user_query, q_lower, tool_messages, in_tokens)
@@ -479,6 +483,85 @@ class MockAgentLLMClient:
             final_text += "\n\nДжерела:\n" + "\n".join(f"- {c}" for c in uniq_cits)
 
         return self._resp(final_text, [], in_tokens)
+
+    def _handle_mock_ocr_extraction(
+        self,
+        system_text: str,
+        user_query: str,
+        in_tokens: int,
+    ) -> AgentLLMResponse:
+        """Детермінована емуляція екстракції ExtractedDocument (Блок 1) для офлайн-тестів та CI."""
+        is_repair_step = "Твоя попередня відповідь була невалідною" in system_text
+        up = user_query.upper()
+
+        if "ВОДІЯ" in up or "DRIVING" in up or "BXA" in up or "ТСЦ" in up:
+            doc_type = "DRIVERS_LICENSE"
+        elif "[UA_IDCARD_REDACTED]" in up or "I<UKR" in up or "ID-КАРТК" in up:
+            doc_type = "ID_CARD"
+        elif "P<UKR" in up or "PASSPORT P" in up or "DATE OF EXPIRY" in up:
+            doc_type = "FOREIGN_PASSPORT"
+        elif "[UA_PASSPORT_REDACTED]" in up or "1994" in up or "ВИДАНИЙ" in up:
+            doc_type = "PASSPORT_BOOKLET"
+        else:
+            doc_type = "UNKNOWN"
+
+        doc_num: Optional[str] = None
+        if "[UA_IDCARD_REDACTED]" in user_query:
+            doc_num = "[UA_IDCARD_REDACTED]"
+        elif "[UA_PASSPORT_REDACTED]" in user_query:
+            doc_num = "[UA_PASSPORT_REDACTED]"
+        else:
+            m_num = re.search(r"\b([A-ZА-ЯІЇЄҐ]{2,3}\s?\d{6}|\d{9})\b", user_query)
+            if m_num:
+                doc_num = m_num.group(1)
+
+        # Розпізнавання продовженої дати дії (штамп ДМС під час воєнного стану)
+        expiry_date: Optional[str] = None
+        ext_match = re.search(r"ПРОДОВЖЕНО ДО\s*(\d{2})\.(\d{2})\.(\d{4})", up)
+        if ext_match:
+            expiry_date = f"{ext_match.group(3)}-{ext_match.group(2)}-{ext_match.group(1)}"
+        elif doc_type == "PASSPORT_BOOKLET":
+            expiry_date = None
+        else:
+            exp_iso = re.search(r"(\d{4}-\d{2}-\d{2})", user_query)
+            expiry_date = exp_iso.group(1) if exp_iso else "2030-09-10"
+
+        flags: List[str] = []
+        if "BLUR" in up or "РОЗМИТ" in up:
+            flags.append("BLURRY")
+        if "GLARE" in up or "ВІДБЛИСК" in up:
+            flags.append("GLARE")
+        if "***" in user_query or "###" in user_query:
+            flags.append("NOISY_SYMBOLS")
+
+        mrz_match = re.search(r"([PI]<UKR[A-Z0-9<]{15,})", up)
+        gender_val = "FEMALE" if ("SEX: F" in up or "Ж / F" in up) else "MALE"
+        if "__FORCE_INVALID_JSON_ONCE__" in user_query and not is_repair_step:
+            gender_val = "M"  # Спричиняє 1 спробу Self-Correction за Enum Gender
+
+        payload = {
+            "document_type": doc_type,
+            "document_number": doc_num,
+            "record_number": "19900514-01234" if doc_type in ("ID_CARD", "FOREIGN_PASSPORT") else None,
+            "holder": {
+                "last_name_ukr": "ТКАЧЕНКО",
+                "first_name_ukr": "ОЛЕКСАНДР",
+                "patronymic_ukr": "ІВАНОВИЧ" if doc_type in ("PASSPORT_BOOKLET", "ID_CARD") else None,
+                "last_name_en": None if doc_type == "PASSPORT_BOOKLET" else "TKACHENKO",
+                "first_name_en": None if doc_type == "PASSPORT_BOOKLET" else "OLEKSANDR",
+            },
+            "gender": gender_val,
+            "dates": {
+                "birth_date": "1990-05-14",
+                "issue_date": "2019-05-14",
+                "expiry_date": expiry_date,
+            },
+            "issuing_authority": "ТСЦ 6341" if doc_type == "DRIVERS_LICENSE" else "8012",
+            "mrz_line": mrz_match.group(1) if mrz_match else None,
+            "ocr_quality_flags": flags,
+            "confidence_score": 0.96,
+        }
+        return self._resp(json.dumps(payload, ensure_ascii=False), [], in_tokens)
 
     def _resp(self, content: str, calls: List[LLMToolCallRequest], in_tokens: int) -> AgentLLMResponse:
         out_tokens = max(15, (len(content) + sum(len(c.arguments) for c in calls)) // 4)

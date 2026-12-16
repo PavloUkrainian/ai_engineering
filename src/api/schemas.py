@@ -261,3 +261,73 @@ class TracesListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     traces: List[TraceRecordSchema] = Field(default_factory=list)
+
+
+class OCRIntakeRequest(BaseModel):
+    """
+    Наскрізний запит єдиного продукту (Блоки 1–4):
+    приймає сирий OCR-текст документа, виконує структуровану екстракцію `ExtractedDocument`
+    із Pydantic Self-Correction (Блок 1) та за замовчуванням проводить комплаєнс-перевірку
+    за нормативним корпусом RAG і реєстром MCP (Блоки 2–3) під захистом Guardrails (Блок 4).
+    """
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    ocr_text: str = Field(
+        ...,
+        min_length=10,
+        max_length=8000,
+        description="Сирий зашумлений OCR-текст українського документа (паспорт, ID-картка, водійське посвідчення)",
+    )
+    run_compliance_check: bool = Field(
+        default=True,
+        description="Чи запускати автоматичну комплаєнс-оцінку вилученого профілю документа (RAG + MCP)",
+    )
+    compliance_question: Optional[str] = Field(
+        default=None,
+        max_length=1000,
+        description="Додаткове питання аналітика до нормативної бази щодо цього документа",
+    )
+    case_id: Optional[str] = Field(
+        default=None,
+        pattern=r"^KYC-\d{4}-\d{3}$",
+        description="Опціональний ідентифікатор картки KYC у MCP-реєстрі для перехресної звірки",
+    )
+    user_id: str = Field(
+        default="analyst_default",
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9_.\-@]+$",
+    )
+    caller_group: AllowedCallerGroup = Field(default="tier1_kyc")
+    extraction_prompt_version: Literal["v1", "v2"] = Field(default="v2")
+    agent_prompt_version: AllowedPromptVersion = Field(default="v3")
+    faults: List[AllowedFaultTag] = Field(default_factory=list)
+
+
+class OCRExtractionBlockSchema(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    valid: bool
+    validation_status: Literal["success", "repaired", "failed", "skipped"]
+    repair_attempts: int = 0
+    document: Optional[Dict[str, Any]] = None
+    validation_error: Optional[str] = None
+
+
+class OCRIntakeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    trace_id: str
+    status: Literal["completed", "blocked_guardrail", "degraded_fallback", "extraction_failed"]
+    model_used: str
+    extraction: OCRExtractionBlockSchema
+    compliance_answer: Optional[str] = None
+    tools_called: List[str] = Field(default_factory=list)
+    citations: List[Dict[str, str]] = Field(default_factory=list)
+    fallback_used: bool = False
+    fallback_reason: Optional[str] = None
+    degraded: bool = False
+    guardrails: GuardrailsSummarySchema
+    latency_ms: StageLatencySchema
+    usage: CostUsageSchema

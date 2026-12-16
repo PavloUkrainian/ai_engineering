@@ -16,6 +16,7 @@ COPY src /app/src
 COPY prompts /app/prompts
 COPY data /app/data
 COPY evals /app/evals
+COPY docs /app/docs
 COPY main.py /app/main.py
 
 RUN mkdir -p /app/logs /app/results && chown -R appuser:appgroup /app

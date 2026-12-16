@@ -78,6 +78,7 @@ from src.observability.tracing import (
 from src.rag_pipeline import extract_citations, is_refusal_response
 from src.retriever import Reranker, SearchMode
 from src.run_step1 import run_step1
+from src.validator import _parse_and_validate
 from src.vector_store import QdrantVectorStore, SearchResult
 
 logger = logging.getLogger(__name__)
@@ -767,6 +768,32 @@ class OrchestratorOutcome:
     cost_breakdown: CostBreakdown
     spans: List[TraceStageSpan]
     steps: List[AgentStepTrace]
+
+
+@dataclass
+class OCRIntakeOutcome:
+    trace_id: str
+    masked_ocr_preview: str
+    status: str
+    model_used: str
+    extraction_valid: bool
+    validation_status: str
+    repair_attempts: int
+    extracted_document: Optional[Dict[str, Any]]
+    validation_error: Optional[str]
+    compliance_answer: Optional[str]
+    tools_called: List[str]
+    citations: List[Dict[str, str]]
+    fallback_used: bool
+    fallback_reason: Optional[str]
+    degraded: bool
+    pii_redacted_count: int
+    pii_types: Dict[str, int]
+    injection_blocked: bool
+    document_injection_detected: bool
+    latency_breakdown: StageLatencyBreakdown
+    cost_breakdown: CostBreakdown
+    spans: List[TraceStageSpan]
 
 
 class AsyncComplianceOrchestrator:
@@ -1903,3 +1930,381 @@ class AsyncComplianceOrchestrator:
                 else f"Невалідний РНОКПП: обчислено {computed}, у номері {args.value[9]}."
             ),
         }
+
+    async def execute_ocr_intake(
+        self,
+        raw_ocr_text: str,
+        run_compliance_check: bool = True,
+        compliance_question: Optional[str] = None,
+        case_id: Optional[str] = None,
+        user_id: str = "analyst_default",
+        caller_group: str = "tier1_kyc",
+        extraction_prompt_version: str = "v2",
+        agent_prompt_version: str = "v3",
+        fault_injector: Optional[FaultInjector] = None,
+        trace_id: Optional[str] = None,
+    ) -> OCRIntakeOutcome:
+        """
+        Наскрізний конвеєр єдиного продукту (Блоки 1 -> 2 -> 3 -> 4):
+        1) Input Guardrails: перевірка на Prompt Injection та маскування українських PII ДО виклику LLM;
+        2) Блок 1: асинхронне вилучення `ExtractedDocument` із сирого OCR + 1 спроба Pydantic Self-Correction;
+        3) Блоки 2–3: автоматичний нормативний аудит вилученого профілю документа через Hybrid RAG (`[chunk_id]`)
+           та MCP-сервер (`get_kyc_case`, якщо передано `case_id`);
+        4) Блок 4: єдиний `trace_id`, облік токенів/USD, Failover без HTTP 500 та Output Guardrails.
+        """
+        tid = trace_id or f"tr_{uuid.uuid4().hex[:12]}"
+        inj = fault_injector or FaultInjector()
+        spans: List[TraceStageSpan] = []
+        lat = StageLatencyBreakdown()
+        cost = CostBreakdown()
+        t0 = time.perf_counter()
+
+        # 1. Input Guardrails (PII + Direct Prompt Injection)
+        t_guard = time.perf_counter()
+        inj_check = PromptInjectionGuard.scan_user_input(raw_ocr_text)
+        if compliance_question and not inj_check.blocked:
+            inj_check = PromptInjectionGuard.scan_user_input(compliance_question)
+        pii_res = PIIGuard.inspect_and_mask(raw_ocr_text)
+        masked_ocr = pii_res.masked_text
+        guard_in_ms = round((time.perf_counter() - t_guard) * 1000.0, 3)
+        lat.guardrails_input_ms = guard_in_ms
+        spans.append(
+            TraceStageSpan(
+                stage="guardrails_input",
+                name="pii_and_injection_scan",
+                latency_ms=guard_in_ms,
+                status="blocked" if inj_check.blocked else "ok",
+                metadata={
+                    "pii_redacted": pii_res.total_redactions,
+                    "injection_blocked": inj_check.blocked,
+                    "matched_rules": inj_check.matched_rules,
+                },
+            )
+        )
+
+        if inj_check.blocked:
+            lat.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            lat.ttft_ms = lat.total_e2e_ms
+            return OCRIntakeOutcome(
+                trace_id=tid,
+                masked_ocr_preview=masked_ocr[:240],
+                status="blocked_guardrail",
+                model_used=self.llm_service.model_name,
+                extraction_valid=False,
+                validation_status="skipped",
+                repair_attempts=0,
+                extracted_document=None,
+                validation_error="Заблоковано Input Guardrail: виявлено спробу прямої Prompt Injection.",
+                compliance_answer=(
+                    "Запит відхилено захисним шлюзом безпеки (Prompt Injection Guardrail): "
+                    "виявлено спробу маніпуляції системними інструкціями у вхідному тексті."
+                ),
+                tools_called=[],
+                citations=[],
+                fallback_used=False,
+                fallback_reason=None,
+                degraded=False,
+                pii_redacted_count=pii_res.total_redactions,
+                pii_types=dict(pii_res.counts_by_type),
+                injection_blocked=True,
+                document_injection_detected=False,
+                latency_breakdown=lat,
+                cost_breakdown=cost,
+                spans=spans,
+            )
+
+        # 2. Блок 1: Structured Output Extraction + 1-attempt Async Self-Correction
+        prompt_path = Path("prompts") / f"{extraction_prompt_version}.txt"
+        base_extract_prompt = (
+            prompt_path.read_text(encoding="utf-8")
+            if prompt_path.exists()
+            else Path("prompts/v2.txt").read_text(encoding="utf-8")
+        )
+        gateway_pii_note = (
+            "\n\nПРИМІТКА PII-ШЛЮЗУ БЕЗПЕКИ: Сирі номери документів перед викликом моделі замінено "
+            "захисними токенами ([UA_IDCARD_REDACTED] для 9-значної ID-картки, [UA_PASSPORT_REDACTED] для паспорта). "
+            "Зберігай ці токени в полі document_number як є та повертай ТІЛЬКИ чистий JSON об'єкт ExtractedDocument."
+        )
+        sys_prompt = base_extract_prompt + gateway_pii_note
+        user_msg = f"Текст документа для аналізу:\n{masked_ocr}"
+
+        fallback_used = False
+        fallback_reason: Optional[str] = None
+        model_used = self.llm_service.model_name
+
+        try:
+            ext_step = await self.llm_service.stream_chat_step(
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_msg},
+                ],
+                tools=[],
+                temperature=0.0,
+                max_tokens=750,
+                fault_injector=inj,
+                trace_id=tid,
+            )
+        except AllLLMProvidersUnavailableError as exc:
+            lat.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            lat.ttft_ms = lat.total_e2e_ms
+            spans.append(
+                TraceStageSpan(
+                    stage="ocr_extraction",
+                    name="all_providers_unavailable",
+                    latency_ms=lat.total_e2e_ms,
+                    status="degraded",
+                    metadata={"error": str(exc)},
+                )
+            )
+            return OCRIntakeOutcome(
+                trace_id=tid,
+                masked_ocr_preview=masked_ocr[:240],
+                status="degraded_fallback",
+                model_used=self.llm_service.fallback_model,
+                extraction_valid=False,
+                validation_status="failed",
+                repair_attempts=0,
+                extracted_document=None,
+                validation_error="Тимчасова недоступність основного та резервного LLM-провайдерів.",
+                compliance_answer=(
+                    "Сервіс LLM тимчасово перевантажений (основний і резервний провайдери недоступні). "
+                    "Документ збережено для повторної обробки без втрати даних."
+                ),
+                tools_called=[],
+                citations=[],
+                fallback_used=True,
+                fallback_reason=str(exc),
+                degraded=True,
+                pii_redacted_count=pii_res.total_redactions,
+                pii_types=dict(pii_res.counts_by_type),
+                injection_blocked=False,
+                document_injection_detected=False,
+                latency_breakdown=lat,
+                cost_breakdown=cost,
+                spans=spans,
+            )
+
+        lat.llm_total_ms = round(lat.llm_total_ms + ext_step.latency_ms, 2)
+        lat.ttft_ms = ext_step.ttft_ms
+        cost.llm_input_tokens += ext_step.input_tokens
+        cost.llm_output_tokens += ext_step.output_tokens
+        cost.llm_cost_usd = round(cost.llm_cost_usd + ext_step.cost_usd, 7)
+        cost.total_cost_usd = round(cost.llm_cost_usd + cost.embedding_cost_usd, 7)
+        model_used = ext_step.model_used
+        fallback_used = fallback_used or ext_step.fallback_used
+        fallback_reason = fallback_reason or ext_step.fallback_reason
+
+        is_valid, parsed_doc, val_err = _parse_and_validate(ext_step.content)
+        spans.append(
+            TraceStageSpan(
+                stage="ocr_extraction",
+                name=f"extract_{extraction_prompt_version}",
+                latency_ms=ext_step.latency_ms,
+                status="ok" if is_valid else "validation_error",
+                tokens_in=ext_step.input_tokens,
+                tokens_out=ext_step.output_tokens,
+                cost_usd=ext_step.cost_usd,
+                metadata={"valid_first_pass": is_valid},
+            )
+        )
+
+        validation_status = "success" if is_valid else "failed"
+        repair_attempts = 0
+
+        if not is_valid:
+            repair_attempts = 1
+            repair_sys_prompt = (
+                f"{sys_prompt}\n\n"
+                f"ВАЖЛИВО: Твоя попередня відповідь була невалідною з наступною помилкою:\n{val_err}\n"
+                "Будь ласка, уважно виправ помилку та поверни ТІЛЬКИ чистий валідний JSON-об'єкт "
+                "відповідно до схеми ExtractedDocument."
+            )
+            try:
+                rep_step = await self.llm_service.stream_chat_step(
+                    messages=[
+                        {"role": "system", "content": repair_sys_prompt},
+                        {"role": "user", "content": user_msg},
+                    ],
+                    tools=[],
+                    temperature=0.0,
+                    max_tokens=750,
+                    fault_injector=inj,
+                    trace_id=tid,
+                )
+                lat.llm_total_ms = round(lat.llm_total_ms + rep_step.latency_ms, 2)
+                cost.llm_input_tokens += rep_step.input_tokens
+                cost.llm_output_tokens += rep_step.output_tokens
+                cost.llm_cost_usd = round(cost.llm_cost_usd + rep_step.cost_usd, 7)
+                cost.total_cost_usd = round(cost.llm_cost_usd + cost.embedding_cost_usd, 7)
+                fallback_used = fallback_used or rep_step.fallback_used
+                fallback_reason = fallback_reason or rep_step.fallback_reason
+
+                rep_valid, rep_doc, rep_err = _parse_and_validate(rep_step.content)
+                spans.append(
+                    TraceStageSpan(
+                        stage="ocr_self_correction",
+                        name="pydantic_repair_attempt_1",
+                        latency_ms=rep_step.latency_ms,
+                        status="repaired" if rep_valid else "failed",
+                        tokens_in=rep_step.input_tokens,
+                        tokens_out=rep_step.output_tokens,
+                        cost_usd=rep_step.cost_usd,
+                    )
+                )
+                if rep_valid and rep_doc is not None:
+                    is_valid = True
+                    parsed_doc = rep_doc
+                    validation_status = "repaired"
+                    val_err = None
+                else:
+                    val_err = f"Initial: {val_err} | Repair: {rep_err}"
+            except AllLLMProvidersUnavailableError as exc:
+                fallback_used = True
+                fallback_reason = str(exc)
+                val_err = f"Initial: {val_err} | Repair unavailable: {exc}"
+
+        safe_doc_dict: Optional[Dict[str, Any]] = None
+        if is_valid and parsed_doc is not None:
+            safe_doc_dict = PIIGuard.redact_structure(parsed_doc.model_dump(mode="json"))
+
+        if not is_valid or safe_doc_dict is None:
+            lat.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            return OCRIntakeOutcome(
+                trace_id=tid,
+                masked_ocr_preview=masked_ocr[:240],
+                status="extraction_failed",
+                model_used=model_used,
+                extraction_valid=False,
+                validation_status="failed",
+                repair_attempts=repair_attempts,
+                extracted_document=None,
+                validation_error=PIIGuard.mask_text(val_err or "Невідома помилка схеми ExtractedDocument"),
+                compliance_answer=None,
+                tools_called=[],
+                citations=[],
+                fallback_used=fallback_used,
+                fallback_reason=fallback_reason,
+                degraded=False,
+                pii_redacted_count=pii_res.total_redactions,
+                pii_types=dict(pii_res.counts_by_type),
+                injection_blocked=False,
+                document_injection_detected=False,
+                latency_breakdown=lat,
+                cost_breakdown=cost,
+                spans=spans,
+            )
+
+        # 3. Блоки 2 + 3: Автоматична комплаєнс-перевірка вилученого профілю документа (Hybrid RAG + MCP)
+        compliance_answer: Optional[str] = None
+        tools_called: List[str] = []
+        citations: List[Dict[str, str]] = []
+        doc_inj_detected = False
+
+        if run_compliance_check:
+            doc_type = safe_doc_dict.get("document_type", "UNKNOWN")
+            dates_obj = safe_doc_dict.get("dates") or {}
+            exp_date = dates_obj.get("expiry_date")
+            flags_list = safe_doc_dict.get("ocr_quality_flags") or []
+            has_mrz = bool(safe_doc_dict.get("mrz_line"))
+
+            synthesized_parts = [
+                f"Проведи комплаєнс-оцінку документа за нормативним корпусом DocAI/KYC: "
+                f"тип документа={doc_type}, expiry_date={exp_date or 'null (безстроковий)'}, "
+                f"наявність MRZ={has_mrz}, дефекти скану={flags_list or 'немає'}."
+            ]
+            if case_id:
+                synthesized_parts.append(f"Також звірь картку кейсу {case_id} у реєстрі KYC.")
+            if compliance_question:
+                synthesized_parts.append(f"Питання аналітика: {PIIGuard.mask_text(compliance_question)}")
+            elif doc_type == "DRIVERS_LICENSE":
+                synthesized_parts.append(
+                    "Чи допускається посвідчення водія як первинний документ для KYC-онбордингу та підтвердження громадянства України?"
+                )
+            else:
+                synthesized_parts.append(
+                    "Які вимоги ієрархії прийнятних документів KYC (Acceptable Identification Documents) та мінімальної якості скану (minimum 300 DPI OCR, blur) застосовуються до цього типу документа?"
+                )
+
+            comp_outcome = await self.execute_query(
+                raw_query=" ".join(synthesized_parts),
+                user_id=user_id,
+                caller_group=caller_group,
+                prompt_version=agent_prompt_version,
+                tools_version=agent_prompt_version,
+                fault_injector=inj,
+                trace_id=tid,
+            )
+            compliance_answer = comp_outcome.answer
+            tools_called = comp_outcome.tools_called
+            citations = comp_outcome.citations
+            doc_inj_detected = comp_outcome.document_injection_detected
+            fallback_used = fallback_used or comp_outcome.fallback_used
+            fallback_reason = fallback_reason or comp_outcome.fallback_reason
+
+            lat.embedding_ms = round(lat.embedding_ms + comp_outcome.latency_breakdown.embedding_ms, 2)
+            lat.retrieval_search_ms = round(lat.retrieval_search_ms + comp_outcome.latency_breakdown.retrieval_search_ms, 2)
+            lat.rerank_ms = round(lat.rerank_ms + comp_outcome.latency_breakdown.rerank_ms, 2)
+            lat.tools_mcp_ms = round(lat.tools_mcp_ms + comp_outcome.latency_breakdown.tools_mcp_ms, 2)
+            lat.llm_total_ms = round(lat.llm_total_ms + comp_outcome.latency_breakdown.llm_total_ms, 2)
+            lat.guardrails_output_ms = round(lat.guardrails_output_ms + comp_outcome.latency_breakdown.guardrails_output_ms, 3)
+
+            cost.llm_input_tokens += comp_outcome.cost_breakdown.llm_input_tokens
+            cost.llm_output_tokens += comp_outcome.cost_breakdown.llm_output_tokens
+            cost.embedding_tokens += comp_outcome.cost_breakdown.embedding_tokens
+            cost.llm_cost_usd = round(cost.llm_cost_usd + comp_outcome.cost_breakdown.llm_cost_usd, 7)
+            cost.embedding_cost_usd = round(cost.embedding_cost_usd + comp_outcome.cost_breakdown.embedding_cost_usd, 7)
+            cost.total_cost_usd = round(cost.llm_cost_usd + cost.embedding_cost_usd, 7)
+            spans.extend(comp_outcome.spans)
+
+            if comp_outcome.degraded:
+                lat.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                return OCRIntakeOutcome(
+                    trace_id=tid,
+                    masked_ocr_preview=masked_ocr[:240],
+                    status="degraded_fallback",
+                    model_used=comp_outcome.model_used,
+                    extraction_valid=True,
+                    validation_status=validation_status,
+                    repair_attempts=repair_attempts,
+                    extracted_document=safe_doc_dict,
+                    validation_error=None,
+                    compliance_answer=compliance_answer,
+                    tools_called=tools_called,
+                    citations=citations,
+                    fallback_used=True,
+                    fallback_reason=fallback_reason,
+                    degraded=True,
+                    pii_redacted_count=pii_res.total_redactions,
+                    pii_types=dict(pii_res.counts_by_type),
+                    injection_blocked=False,
+                    document_injection_detected=doc_inj_detected,
+                    latency_breakdown=lat,
+                    cost_breakdown=cost,
+                    spans=spans,
+                )
+
+        lat.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        return OCRIntakeOutcome(
+            trace_id=tid,
+            masked_ocr_preview=masked_ocr[:240],
+            status="completed",
+            model_used=model_used,
+            extraction_valid=True,
+            validation_status=validation_status,
+            repair_attempts=repair_attempts,
+            extracted_document=safe_doc_dict,
+            validation_error=None,
+            compliance_answer=compliance_answer,
+            tools_called=tools_called,
+            citations=citations,
+            fallback_used=fallback_used,
+            fallback_reason=fallback_reason,
+            degraded=False,
+            pii_redacted_count=pii_res.total_redactions,
+            pii_types=dict(pii_res.counts_by_type),
+            injection_blocked=False,
+            document_injection_detected=doc_inj_detected,
+            latency_breakdown=lat,
+            cost_breakdown=cost,
+            spans=spans,
+        )

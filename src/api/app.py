@@ -19,12 +19,13 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+from pathlib import Path
 import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, Literal, Optional, Set
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from openai import AsyncOpenAI
 import redis.asyncio as aioredis
 
@@ -356,6 +357,25 @@ def _merge_faults(req_faults: list[str]) -> FaultInjector:
 async def live_demo_console() -> HTMLResponse:
     """Інтерактивна веб-консоль демонстрації єдиного продукту (Блоки 1–4) для живого пітчу та перевірки."""
     return HTMLResponse(content=DEMO_CONSOLE_HTML)
+
+
+@app.get("/slides", response_class=HTMLResponse, tags=["Demo Console"])
+async def presentation_slides() -> HTMLResponse:
+    """Інтерактивні слайди презентації курсового проєкту (доступні на http://localhost:8000/slides)."""
+    slides_path = Path("docs/slides.html")
+    if not slides_path.exists():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Файл презентації docs/slides.html не знайдено.")
+    return HTMLResponse(content=slides_path.read_text(encoding="utf-8"))
+
+
+@app.get("/demo_screenshots/{filename}", include_in_schema=False)
+async def serve_demo_screenshot(filename: str) -> FileResponse:
+    """Роздача резервних скриншотів демо для вбудованих слайдів /slides."""
+    safe_name = Path(filename).name
+    img_path = Path("docs/demo_screenshots") / safe_name
+    if not img_path.is_file() or img_path.suffix.lower() != ".png":
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Скриншот не знайдено.")
+    return FileResponse(path=img_path, media_type="image/png")
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])

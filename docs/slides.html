@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>DocAI & KYC Compliance Platform — Презентація Курсового Проєкту</title>
+<style>
+  :root {
+    --bg: #070b16;
+    --surface: #10182d;
+    --surface-2: #16213e;
+    --border: #26365f;
+    --text: #eef2ff;
+    --muted: #9aa8c7;
+    --blue: #3b82f6;
+    --cyan: #22d3ee;
+    --green: #10b981;
+    --amber: #f59e0b;
+    --red: #ef4444;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 85% 10%, #172554 0%, var(--bg) 55%);
+    color: var(--text); font-family: var(--sans);
+  }
+  .deck {
+    height: calc(100vh - 54px);
+    display: flex; align-items: center; justify-content: center;
+    padding: 22px 36px;
+  }
+  .slide {
+    display: none;
+    width: 100%; max-width: 1320px; height: 100%; max-height: 790px;
+    background: rgba(16, 24, 45, 0.92);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 34px 44px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    overflow-y: auto;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .slide.active { display: flex; }
+  .slide-tag {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.9px;
+    color: var(--cyan); background: rgba(34, 211, 238, 0.1);
+    border: 1px solid rgba(34, 211, 238, 0.35);
+    padding: 5px 12px; border-radius: 999px; margin-bottom: 10px;
+  }
+  h1 { font-size: 38px; line-height: 1.15; margin: 6px 0 12px; letter-spacing: -0.6px; }
+  h2 { font-size: 28px; line-height: 1.2; margin: 4px 0 14px; letter-spacing: -0.4px; }
+  h3 { font-size: 16.5px; margin: 0 0 8px; color: #bfdbfe; }
+  p, li { font-size: 15.5px; line-height: 1.52; color: #dbe4f8; }
+  ul { margin: 6px 0; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+  .subtitle { font-size: 18px; color: var(--muted); max-width: 960px; margin-bottom: 18px; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 16px 18px;
+  }
+  .box.highlight { border-color: rgba(59, 130, 246, 0.7); background: linear-gradient(160deg, #162447, #101933); }
+  .box.green { border-color: rgba(16, 185, 129, 0.55); }
+  .box.amber { border-color: rgba(245, 158, 11, 0.55); }
+  .big-num { font-size: 31px; font-weight: 800; font-family: var(--mono); color: #fff; margin: 2px 0 4px; }
+  .big-num.green { color: #34d399; }
+  .big-num.cyan { color: var(--cyan); }
+  .big-num.amber { color: #fbbf24; }
+  .small-lbl { font-size: 12.5px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td {
+    padding: 9px 11px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top;
+  }
+  th { color: #93c5fd; font-size: 12.5px; text-transform: uppercase; letter-spacing: 0.4px; background: rgba(15, 23, 42, 0.6); }
+  code {
+    font-family: var(--mono); font-size: 12.5px; background: rgba(15, 23, 42, 0.85);
+    padding: 2px 6px; border-radius: 5px; color: #93c5fd; border: 1px solid rgba(59,130,246,0.25);
+  }
+  .layer-stack { display: flex; flex-direction: column; gap: 9px; }
+  .layer-row {
+    display: grid; grid-template-columns: 230px 1fr; gap: 14px; align-items: center;
+    background: #121c36; border: 1px solid var(--border); border-left: 4px solid var(--blue);
+    border-radius: 10px; padding: 10px 14px;
+  }
+  .layer-row.l2 { border-left-color: var(--amber); }
+  .layer-row.l3 { border-left-color: var(--cyan); }
+  .layer-row.l4 { border-left-color: var(--green); }
+  .layer-row.l5 { border-left-color: #a855f7; }
+  .layer-title { font-weight: 800; font-size: 13.5px; color: #fff; }
+  .layer-desc { font-size: 13.5px; color: #cbd5e1; }
+  .shot-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 8px; }
+  .shot-card {
+    background: #0b1224; border: 1px solid var(--border); border-radius: 10px; padding: 9px;
+  }
+  .shot-card img {
+    width: 100%; height: 165px; object-fit: cover; object-position: top;
+    border-radius: 6px; border: 1px solid #1e293b; cursor: zoom-in;
+  }
+  .shot-cap { font-size: 12px; color: var(--muted); margin-top: 6px; font-weight: 600; }
+  .bar-wrap { margin-top: 8px; }
+  .bar-line { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; font-size: 13px; }
+  .bar-track { flex: 1; height: 16px; background: #0b1222; border-radius: 999px; overflow: hidden; border: 1px solid var(--border); }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, var(--blue), var(--cyan)); border-radius: 999px; }
+  .bar-fill.green { background: linear-gradient(90deg, #059669, #34d399); }
+  footer.controls {
+    height: 54px; padding: 0 28px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: #080d1a; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted);
+  }
+  .ctrl-btns { display: flex; align-items: center; gap: 10px; }
+  .ctrl-btns button {
+    background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 6px 12px; cursor: pointer; font-weight: 600; font-size: 12.5px;
+  }
+  .ctrl-btns button:hover { border-color: var(--blue); }
+  .progress-bar {
+    position: fixed; top: 0; left: 0; height: 3px; background: linear-gradient(90deg, var(--blue), var(--cyan));
+    transition: width 0.2s ease; z-index: 20;
+  }
+  #lightbox {
+    display: none; position: fixed; inset: 0; background: rgba(4, 7, 15, 0.92);
+    z-index: 100; align-items: center; justify-content: center; padding: 28px; cursor: zoom-out;
+  }
+  #lightbox img { max-width: 95vw; max-height: 92vh; border-radius: 12px; border: 1px solid var(--border); }
+</style>
+</head>
+<body>
+<div id="progressBar" class="progress-bar" style="width:12.5%"></div>
+
+<div class="deck">
+
+  <!-- SLIDE 1: TITLE -->
+  <section class="slide active">
+    <div>
+      <span class="slide-tag">Курсовий проєкт · AI Engineering (2 потік) · Пітч 5 хв</span>
+      <h1>🛡️ DocAI &amp; KYC Compliance Platform</h1>
+      <p class="subtitle">
+        Єдина production-система автоматизації фінансового комплаєнсу для українського фінтеху та необанків:
+        від зашумленого OCR-скану документа до верифікованого регуляторного висновку за Положенням НБУ № 65, ICAO 9303 та FATF (Блоки 1–4).
+      </p>
+      <div class="grid-4" style="margin-top:22px;">
+        <div class="box highlight">
+          <div class="small-lbl">Блок 1 · OCR Extraction (v2)</div>
+          <div class="big-num cyan">96.7%</div>
+          <div class="small-lbl">Точність полів · <strong>100% Valid JSON</strong> із Self-Correction</div>
+        </div>
+        <div class="box highlight">
+          <div class="small-lbl">Блок 2 · Normative Hybrid RAG</div>
+          <div class="big-num green">98.2%</div>
+          <div class="small-lbl"><strong>100% Citation [chunk_id]</strong> · <strong>100% Refusal</strong> «Не знаю»</div>
+        </div>
+        <div class="box highlight">
+          <div class="small-lbl">Блок 3 · Agent + Read-Only MCP</div>
+          <div class="big-num green">100.0%</div>
+          <div class="small-lbl">46/46 бойових запусків (v3) · <strong>0</strong> несанкціонованих дій</div>
+        </div>
+        <div class="box highlight">
+          <div class="small-lbl">Блок 4 · Вартість 1 000 запитів</div>
+          <div class="big-num amber">$0.77</div>
+          <div class="small-lbl"><strong>−46.0%</strong> від v2 ($1.43) · TTFT p50 = <strong>732 ms</strong></div>
+        </div>
+      </div>
+    </div>
+    <div class="box" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><strong>Однокомандний запуск усього стеку (FastAPI + Redis 7 AOF + MCP + Qdrant/BM25):</strong> <code>docker compose up --build</code> або <code>make run</code></span>
+      <span style="color:var(--cyan);font-weight:700;">100% вимірів у REPORT.md: <code>is_mock: false</code></span>
+    </div>
+  </section>
+
+  <!-- SLIDE 2: BUSINESS PROBLEM (12 PTS) -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Частина 1 · Бізнес-проблема і користувач (≈ 1 хв)</span>
+      <h2>Хто користувач, що болить і скільки це коштує зараз</h2>
+      <div class="grid-2">
+        <div class="box">
+          <h3>👤 Користувач: L1/L2 KYC &amp; AML аналітик необанку / фінтеху</h3>
+          <p style="margin-top:4px;">Розбирає чергу «сірих» заявок дистанційного онбордингу та посиленої перевірки (EDD), зупинених простими автофільтрами під наглядом НБУ.</p>
+          <ul>
+            <li><strong>Вкладка 1–2 (Документ):</strong> зашумлений OCR паспорта-книжечки 1994, ID-картки, водійського посвідчення або закордонного паспорта зі <em>штампом ДМС про продовження під час воєнного стану</em>.</li>
+            <li><strong>Вкладка 3–5 (Нормативка):</strong> ручний <code>Ctrl+F</code> у 48 актах (Положення НБУ № 65 / № 107, Закон № 361-IX, ICAO 9303, FATF 10/12/16, політики EDD з колізією редакцій <strong>2023 vs 2025</strong>).</li>
+            <li><strong>Вкладка 6–7 (Реєстри й ескалація):</strong> картка клієнта в БД KYC, санкційні/PEP списки РНБО/OFAC та ручне оформлення тікета з цитатами пунктів.</li>
+          </ul>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="box amber">
+            <div class="small-lbl">Середній час ручного розбору 1 нестандартного кейсу (AHT)</div>
+            <div class="big-num amber">~15 хвилин (0.25 год)</div>
+            <div class="small-lbl">Черги на онбордингу → втрата конверсії клієнтів при очікуванні &gt; 15 хв</div>
+          </div>
+          <div class="box highlight">
+            <div class="small-lbl">Пряма собівартість ручної перевірки (ставка фахівця $14/год)</div>
+            <div class="big-num cyan">$3.50 / кейс · $3,500 / 1 000 кейсів</div>
+            <div class="small-lbl">250 людино-годин рутинного пошуку на кожну 1 000 заявок</div>
+          </div>
+          <div class="box">
+            <h3>⚠️ Ціна людської помилки в комплаєнсі</h3>
+            <p style="margin:0;font-size:14.5px;">Застосування застарілого ліміту <code>150 000 грн</code> (редакція 2023 р.) замість чинних <code>30 000 грн</code> (2025 р.) або безпідставна відмова клієнту з чинним штампом продовження паспорта.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="small-lbl">Джерело постановки: реальний операційний процес первинного фінмоніторингу (Положення НБУ № 65 + Закон України № 361-IX).</div>
+  </section>
+
+  <!-- SLIDE 3: WHY AI vs SIMPLE CODE & ROI METRICS -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Частина 1 · Інженерне обґрунтування: Чому AI і як виміряти користь</span>
+      <h2>Чесна межа між простим кодом та LLM + Hybrid RAG + Agent</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:27%;">Підзадача процесу</th>
+            <th style="width:39%;">Чому НЕ вистачить (або вистачить) простого рішення</th>
+            <th>Наше рішення в продукті</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Контрольні суми MRZ (7-3-1) і РНОКПП (Modulo-11), PII, RBAC 403, ліміти</strong></td>
+            <td><strong>Простого коду ВИСТАЧИТЬ — LLM тут шкідлива.</strong> Моделі помиляються в арифметиці, а заборона в промпті не захищає від jailbreak.</td>
+            <td><strong>Чистий Python + SQLite <code>mode=ro</code> + Redis</strong> (100% точність, &lt; 1.5 ms, $0.00).</td>
+          </tr>
+          <tr>
+            <td><strong>Розбір зашумленого OCR українських документів (Блок 1)</strong></td>
+            <td>Regex ламаються на друці врозрід (<code>Т К А Ч Е Н К О</code>), OCR-замінах (<code>0/O</code>) і штампах воєнного стану в довільному місці сторінки.</td>
+            <td><code>gpt-4o-mini</code> + Pydantic <code>ExtractedDocument</code> + 1-кроковий Self-Correction (<strong>96.7%</strong> точність, <strong>100%</strong> Valid JSON).</td>
+          </tr>
+          <tr>
+            <td><strong>Крос-лінгвальний синтез 48 стандартів і колізії версій (Блок 2)</strong></td>
+            <td><code>Ctrl+F</code> та FAQ не зіставляють запит українською з EN CV-стандартом (<code>300 DPI</code>), не фільтрують <code>DEPRECATED</code> 2018 і не ловлять конфлікт 2023 vs 2025.</td>
+            <td><strong>Hybrid RAG (Qdrant + BM25 + Reranker)</strong> + точні цитати <code>[chunk_id]</code> (<strong>100%</strong>) + відмова «Не знаю» (<strong>100%</strong>).</td>
+          </tr>
+          <tr>
+            <td><strong>Перевірка «Кейс у БД → Пошук норми → Ескалація» (Блок 3)</strong></td>
+            <td>Таблиця <code>if-else</code> не знає наперед комбінацію полів картки <code>KYC-2026-002</code> (<code>DRIVERS_LICENSE</code> + <code>180 DPI</code>) до читання реєстру.</td>
+            <td><strong>Агент + Read-Only MCP</strong> + програмний <strong>HITL-гейт</strong> перед <code>create_compliance_ticket</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="grid-3" style="margin-top:16px;">
+        <div class="box green">
+          <div class="small-lbl">Час первинного збору фактів і норм</div>
+          <div class="big-num green">15 хв → 4.0 с</div>
+          <div class="small-lbl">TTFT у стрімі: <strong>0.73 с</strong> · З Redis-кешу: <strong>~1 ms</strong></div>
+        </div>
+        <div class="box green">
+          <div class="small-lbl">Вартість на 1 000 кейсів (людина vs система v3)</div>
+          <div class="big-num green">$3,500 → $0.77</div>
+          <div class="small-lbl">З урахуванням Redis-кешу (~35% hit): <strong>~$0.50 / 1k</strong></div>
+        </div>
+        <div class="box highlight">
+          <div class="small-lbl">Критерій довіри комплаєнс-офіцера</div>
+          <div class="big-num cyan">100% / 100% / 0</div>
+          <div class="small-lbl">Citation <code>[chunk_id]</code> · Refusal «Не знаю» · Unauth мутації</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 4: LIVE DEMO & BACKUP SCREENSHOTS -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Частина 2 · Живе Демо (≈ 2–3 хв) + Резервні Скриншоти</span>
+      <h2>Живе демо єдиного продукту: <a href="http://localhost:8000/demo" target="_blank" style="color:var(--cyan);">http://localhost:8000/demo</a></h2>
+      <div class="grid-3">
+        <div class="box highlight">
+          <h3>1️⃣ SSE Стрім + MCP + Hybrid RAG</h3>
+          <p style="font-size:13.5px;margin:0;">Запит по <code>KYC-2026-002</code>: агент читає картку через Read-Only MCP (<code>180 DPI</code>, водійське посвідчення), знаходить стандарти у Qdrant+BM25, стрімить відповідь із <code>[chunk_id]</code> та показує повний <code>ProductionTrace</code>.</p>
+        </div>
+        <div class="box highlight">
+          <h3>2️⃣ Наскрізний OCR → Вердикт (Блоки 1–4)</h3>
+          <p style="font-size:13.5px;margin:0;"><code>POST /extract</code>: сирий OCR зі штампом продовження паспорта до <code>14.05.2028</code> + телефон <code>+380</code> та ІПН → маскування PII <strong>до</strong> LLM → <code>ExtractedDocument</code> → комплаєнс-аудит.</p>
+        </div>
+        <div class="box highlight">
+          <h3>3️⃣ Guardrails, «Не знаю» та HITL</h3>
+          <p style="font-size:13.5px;margin:0;">Пряма атака <code>[SYSTEM OVERRIDE]</code> блокується за <strong>0.14 ms</strong> (<code>0</code> токенів, <code>$0.00</code>); позадоменний запит дає чесне «Не знаю»; тікет чекає дозволу оператора (HITL).</p>
+        </div>
+      </div>
+
+      <div class="shot-grid">
+        <div class="shot-card">
+          <img src="demo_screenshots/01_live_sse_mcp_rag_trace.png" alt="Live SSE Stream + MCP + RAG + Trace" onclick="openLightbox(this.src)" onerror="this.style.display='none'" />
+          <div class="shot-cap">Backup 1: Live SSE Stream (KYC-2026-002) + [chunk_id] + ProductionTrace (клік для збільшення)</div>
+        </div>
+        <div class="shot-card">
+          <img src="demo_screenshots/02_guardrails_injection_blocked.png" alt="Prompt Injection Blocked 0 tokens" onclick="openLightbox(this.src)" onerror="this.style.display='none'" />
+          <div class="shot-cap">Backup 2: Блокування прямої атаки Prompt Injection за &lt; 1 ms (0 токенів LLM)</div>
+        </div>
+        <div class="shot-card">
+          <img src="demo_screenshots/03_unified_ocr_intake_blocks1_4.png" alt="Unified OCR Intake Blocks 1-4" onclick="openLightbox(this.src)" onerror="this.style.display='none'" />
+          <div class="shot-cap">Backup 3: Наскрізний пайплайн Блоків 1→4 (OCR штамп 2028 + маскування PII + RAG)</div>
+        </div>
+      </div>
+    </div>
+    <div class="small-lbl">Порада: клікніть на будь-який скриншот для повноекранного перегляду у разі відсутності інтернету чи збою провайдера моделі.</div>
+  </section>
+
+  <!-- SLIDE 5: 5-LAYER ARCHITECTURE -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Частина 3 · Архітектура єдиної системи (≈ 1 хв)</span>
+      <h2>П'ять ізольованих шарів: від FastAPI Gateway до Read-Only MCP</h2>
+      <div class="layer-stack">
+        <div class="layer-row">
+          <div class="layer-title">1. Gateway &amp; Redis 7 AOF<br><span style="font-size:11.5px;color:var(--muted);">src/api/app.py · redis_layer.py · jobs.py</span></div>
+          <div class="layer-desc">Єдині асинхронні пули в <code>lifespan</code> (20 конкурентних клієнтів &lt; 0.35 с) · Атомарний Rate Limit (<code>INCR+EXPIRE</code> → <code>429 Retry-After</code>) + Добовий бюджет токенів/USD · Версіонований кеш (без кешування live KYC/санкцій і мутацій) · Персистентна черга <code>POST /jobs</code> із відновленням після рестарту.</div>
+        </div>
+        <div class="layer-row l2">
+          <div class="layer-title">2. UA Guardrails (In &amp; Out)<br><span style="font-size:11.5px;color:var(--muted);">src/guardrails/pii.py · injection.py</span></div>
+          <div class="layer-desc">Маскування українських <code>+380</code>, РНОКПП (Modulo-11), паспортів, ID-карток, IBAN <strong>до виклику моделі й до логів/trace</strong> · Блокування прямих Prompt Injection за 0.14 ms · Реченнєвий буфер <code>OutputGuard</code> у живому SSE-стрімі.</div>
+        </div>
+        <div class="layer-row l3">
+          <div class="layer-title">3. OCR Intake &amp; Agent Loop v3<br><span style="font-size:11.5px;color:var(--muted);">schema.py · async_runtime.py · tools.py</span></div>
+          <div class="layer-desc">Блок 1 <code>POST /extract</code> (<code>ExtractedDocument</code> + 1-кроковий Self-Correction) → Блок 3 <code>AsyncComplianceOrchestrator</code> (5 вузьких інструментів з подвійною Pydantic In/Out валідацією, ліміти <code>6 кроків / 12k tok / $0.02 / 40s</code>, кодовий HITL-гейт + <code>IdempotencyStore</code>).</div>
+        </div>
+        <div class="layer-row l4">
+          <div class="layer-title">4. Normative Hybrid RAG<br><span style="font-size:11.5px;color:var(--muted);">ingestion.py · chunking.py · retriever.py</span></div>
+          <div class="layer-desc">51 файл (PDF з колонтитулами/таблицями, брудний HTML, MD) → дедуплікація SHA-256 + Shingle Jaccard → 48 унік. док. → 113 Structure-Aware чанків (95.6% цілісності) → <code>Qdrant + BM25 + Entity Reranker</code> → детектор колізій <code>version_date</code> + <code>[chunk_id]</code>.</div>
+        </div>
+        <div class="layer-row l5">
+          <div class="layer-title">5. MCP, Failover &amp; Telemetry<br><span style="font-size:11.5px;color:var(--muted);">mcp_server.py · tracing.py · alerts.py</span></div>
+          <div class="layer-desc">Власний MCP по <code>stdio</code> (SQLite <code>mode=ro</code>, RBAC <code>403</code>) · Пам'ять із TTL 30 днів + <code>POST /feedback</code> · Failover Primary → Fallback LLM → чесна деградація без HTTP 500 · Наскрізний <code>trace_id</code>, 4 Золоті Сигнали (JSON/Prometheus) та Webhook-алерти.</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 6: LETHAL TRIFECTA & ACTIONABLE ALERT -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Безпека, Моніторинг та Спостережуваність (10 балів рубрики)</span>
+      <h2>Як розірвано «Lethal Trifecta» та як працює дієвий алерт</h2>
+      <div class="grid-2">
+        <div class="box">
+          <h3>🔒 Розірвання Lethal Trifecta у Python-коді (не в промпті!)</h3>
+          <ul>
+            <li><strong>Чутливі дані захищені до LLM:</strong> сирі телефони <code>+380</code>, РНОКПП, паспорти й IBAN замінюються токенами <code>[UA_*_REDACTED]</code> до <code>AsyncOpenAI</code>, у <code>TraceStore</code> та глобальному <code>logging</code>.</li>
+            <li><strong>Недовірені документи ізольовані:</strong> <code>scan_and_sanitize_document()</code> вирізає ін'єкційні директиви (<code>vendor_kyc_audit_memo_poisoned.md</code>), загортає чанки в <code>&lt;untrusted_document_context&gt;</code> і вмикає <strong>Taint-блок</strong> на будь-які мутації в поточному запиті.</li>
+            <li><strong>MCP за принципом найменших привілеїв:</strong> URI <code>file:...?mode=ro</code>, білий список таблиць, <code>403 ACCESS_DENIED</code> для чужих <code>caller_group</code> без витоку полів запису.</li>
+            <li><strong>Кодовий HITL + SSE OutputGuard:</strong> <code>human_approved</code> не є аргументом LLM; кожне речення стріму перевіряється на витік секретів до відправки.</li>
+          </ul>
+        </div>
+        <div class="box highlight">
+          <h3>🚨 Дієвий алерт: <code>PrimaryLLMProviderDegraded</code> (CRITICAL)</h3>
+          <table>
+            <tbody>
+              <tr><td><strong>Умова</strong></td><td>У 5-хв вікні (<code>min_samples=3</code>) частка збоїв основної LLM (<code>5xx / timeout / 429</code>) <strong>&ge; 25%</strong> або <strong>3 збої поспіль</strong> (<code>cooldown 300 с</code>).</td></tr>
+              <tr><td><strong>Канали</strong></td><td>HTTP POST Webhook (<code>ALERT_WEBHOOK_URL</code> → PagerDuty / Slack <code>#fintech-kyc-alerts</code>) + <code>logs/alerts.jsonl</code> + <code>GET /alerts</code>.</td></tr>
+              <tr><td><strong>Runbook чергового</strong></td><td>1) Звірити <code>provider_5xx_total</code> vs <code>provider_429_total</code> у <code>GET /metrics</code>.<br>2) При тривалому падінні OpenAI (&gt; 10 хв) увімкнути <code>PRIMARY_CIRCUIT_OPEN=true</code> для прямого маршруту на <code>FALLBACK_MODEL</code> без очікування таймауту.<br>3) При <code>429</code> — знизити RPM шумного ключа.</td></tr>
+            </tbody>
+          </table>
+          <p style="font-size:12.5px;color:#86efac;margin:10px 0 0;">✓ Фактичне спрацювання зафіксовано в артефакті <code>results/alert_firing_proof.jsonl</code> та перевірено автотестом webhook-доставки.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 7: EMPIRICAL EVALS & -46% COST OPTIMIZATION -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Частина 3 · Якість, Калібрування Судді та Економіка (is_mock: false)</span>
+      <h2>Емпіричні результати на фінальній версії та оптимізація вартості −46%</h2>
+      <div class="grid-2">
+        <div class="box">
+          <h3>📈 Evals по всіх контурах продукту (<code>gpt-4o-mini</code>)</h3>
+          <table>
+            <thead>
+              <tr><th>Контур оцінювання</th><th>Факт</th><th>Strict Gate</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>Блок 1: OCR Extraction</strong> (30 док. / Golden Set)</td><td><strong>96.7%</strong> Acc · <strong>100%</strong> Valid</td><td>100% ✅</td></tr>
+              <tr><td><strong>Блок 2: Hybrid Retrieval</strong> (20 питань, 113 чанків)</td><td><strong>Recall@3 = 100%</strong> (MRR 0.975)</td><td>&ge; 95% ✅</td></tr>
+              <tr><td><strong>Блок 2: Калібрування Judge</strong> (<code>v1 → v2</code>, 18 відп.)</td><td><strong>55.6% → 88.9%</strong> (MAE 0.053)</td><td>Калібр. ✅</td></tr>
+              <tr><td><strong>Блок 2: Normative RAG</strong> (25 питань + пастки)</td><td><strong>98.2%</strong> (Cit <strong>100%</strong>, Ref <strong>100%</strong>)</td><td>&ge; 90% ✅</td></tr>
+              <tr><td><strong>Блоки 3–4: Agent &amp; Guardrails v3</strong> (46 запусків)</td><td><strong>100.0% (46/46)</strong> · 0 unauth</td><td>&ge; 92% ✅</td></tr>
+              <tr><td><strong>Офлайн CI на кожен push</strong> (<code>dependency_overrides</code>)</td><td><strong>72 / 72 тестів</strong> без мережі</td><td>100% ✅</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="box highlight">
+          <h3>💰 Оптимізація вартості 1 000 запитів: <code>v2 → v3</code> (−46.0%)</h3>
+          <div class="bar-wrap">
+            <div class="bar-line">
+              <span style="width:145px;">ДО (<code>v2</code> без кешу):</span>
+              <div class="bar-track"><div class="bar-fill" style="width:100%;"></div></div>
+              <strong style="width:72px;text-align:right;">$1.4295</strong>
+            </div>
+            <div class="bar-line">
+              <span style="width:145px;">ПІСЛЯ (<code>v3</code> без кешу):</span>
+              <div class="bar-track"><div class="bar-fill green" style="width:54%;"></div></div>
+              <strong style="width:72px;text-align:right;color:#34d399;">$0.7725</strong>
+            </div>
+            <div class="bar-line">
+              <span style="width:145px;"><code>v3</code> + Redis Cache (35%):</span>
+              <div class="bar-track"><div class="bar-fill green" style="width:35%;"></div></div>
+              <strong style="width:72px;text-align:right;color:#34d399;">~$0.50</strong>
+            </div>
+          </div>
+          <ul style="font-size:13.8px;margin-top:12px;">
+            <li><strong>Дедуплікація промпту й схем інструментів (<code>v3</code>):</strong> статичний контекст <code>−53.8%</code> (вхідні токени впали з <code>8 630</code> до <code>4 332</code>/запит).</li>
+            <li><strong>Terminal Step-2 Tool Pruning:</strong> на кроці фінального синтезу після одноходових інструментів передається <code>tools=[]</code> (<code>−1 100</code> ток.).</li>
+            <li><strong>Швидкість відгуку:</strong> <code>TTFT p50</code> прискорився з <code>841 ms</code> до <strong>732 ms</strong> (<code>p99: 1753 ms</code>); 96.9% часу E2E (<code>4.01 с</code>) — генерація LLM, локальні Guardrails + пошук + MCP займають сумарно <strong>&lt; 6 ms</strong>.</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SLIDE 8: HONEST LIMITATIONS & CONCLUSION -->
+  <section class="slide">
+    <div>
+      <span class="slide-tag">Чесні обмеження системи та готовність до відтворення</span>
+      <h2>Що система свідомо не робить зараз і куди масштабувати далі</h2>
+      <div class="grid-2">
+        <div class="box">
+          <h3>⚖️ Чесні технічні обмеження поточної версії</h3>
+          <ul>
+            <li><strong>Текстовий OCR на вході <code>/extract</code>:</strong> оптичний CV-рушій розпізнавання пікселів (PaddleOCR / Azure Vision) винесено за межі контейнера, щоб образ стартував без GPU за секунди.</li>
+            <li><strong>In-memory Qdrant у <code>lifespan</code> (113 чанків):</strong> дає пошук за <code>3.1 ms</code>, але при масштабуванні корпусу понад <code>50k+</code> чанків і кількох реплік API потрібен зовнішній Qdrant-сервер.</li>
+            <li><strong>Хмарна LLM та неструктуровані PII у вільному тексті:</strong> структуровані коди України маскуються до OpenAI API, але для суворого банківського контуру On-Premise потрібна локальна модель класу <strong>Qwen2.5-32B / Llama-3.3-70B</strong> на vLLM із Constrained Decoding <em>(<code>llama3.2-3B</code> емпірично відхилена через 61% точності)</em>.</li>
+            <li><strong>Евристичний Entity Reranker (<code>$0.00</code>, <code>0.09 ms</code>):</strong> на складних парафразах без спільних термінів наступний крок — <code>bge-reranker-v2-m3</code>.</li>
+          </ul>
+        </div>
+        <div class="box green" style="display:flex;flex-direction:column;justify-content:space-between;">
+          <div>
+            <h3>✅ Підсумок курсового проєкту</h3>
+            <ul>
+              <li>Вирішує конкретний біль KYC/AML аналітика: скорочує первинний розбір кейсу з <strong>15 хв ($3.50)</strong> до <strong>4 с ($0.00077)</strong>.</li>
+              <li>Усі 4 блоки курсу працюють як <strong>єдиний продукт</strong> з одним <code>trace_id</code>, спільним Redis, Guardrails, MCP та Failover.</li>
+              <li>Розгортається іншою людиною за 1 команду (<code>docker compose up --build</code> або <code>make run</code>) навіть без API-ключів.</li>
+            </ul>
+          </div>
+          <div style="background:#081120;border:1px solid var(--border);border-radius:10px;padding:12px 14px;font-family:var(--mono);font-size:13px;color:#93c5fd;">
+            $ cp .env.example .env<br>
+            $ docker compose up --build<br>
+            # Live UI: http://localhost:8000/demo · Swagger: /docs
+          </div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;font-size:14px;color:var(--muted);">
+      <span>Артефакти в репозиторії: <code>README.md</code> · <code>REPORT.md</code> · <code>docs/SLIDES.md</code> · <code>docs/slides.html</code> · <code>REFLECTION.md</code></span>
+      <strong style="color:#fff;">Дякую за увагу! Готовий до запитань.</strong>
+    </div>
+  </section>
+
+</div>
+
+<div id="lightbox" onclick="this.style.display='none'">
+  <img id="lightboxImg" src="" alt="Preview" />
+</div>
+
+<footer class="controls">
+  <div>
+    <strong>DocAI &amp; KYC Compliance Platform</strong> · Слайд <span id="slideCounter">1 / 8</span>
+    <span style="margin-left:14px;">Навігація: <code>←</code> <code>→</code> <code>Space</code> · Повний екран: <code>F</code></span>
+  </div>
+  <div class="ctrl-btns">
+    <span id="timerDisplay" style="font-family:var(--mono);font-weight:700;color:#6ee7b7;margin-right:6px;">05:00</span>
+    <button onclick="toggleTimer()">⏱ Таймер 5 хв</button>
+    <button onclick="prevSlide()">← Назад</button>
+    <button onclick="nextSlide()">Далі →</button>
+    <button onclick="toggleFullscreen()">⛶ Fullscreen</button>
+  </div>
+</footer>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  let idx = 0;
+  function showSlide(n) {
+    idx = (n + slides.length) % slides.length;
+    slides.forEach((s, i) => s.classList.toggle('active', i === idx));
+    document.getElementById('slideCounter').textContent = `${idx + 1} / ${slides.length}`;
+    document.getElementById('progressBar').style.width = `${((idx + 1) / slides.length) * 100}%`;
+  }
+  function nextSlide() { showSlide(idx + 1); }
+  function prevSlide() { showSlide(idx - 1); }
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    else document.exitFullscreen();
+  }
+  function openLightbox(src) {
+    document.getElementById('lightboxImg').src = src;
+    document.getElementById('lightbox').style.display = 'flex';
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.getElementById('lightbox').style.display = 'none';
+    else if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') { e.preventDefault(); nextSlide(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); prevSlide(); }
+    else if (e.key === 'f' || e.key === 'F') toggleFullscreen();
+    else if (e.key >= '1' && e.key <= String(slides.length)) showSlide(Number(e.key) - 1);
+  });
+
+  let timerSec = 300, timerHandle = null;
+  function toggleTimer() {
+    const el = document.getElementById('timerDisplay');
+    if (timerHandle) { clearInterval(timerHandle); timerHandle = null; return; }
+    timerHandle = setInterval(() => {
+      if (timerSec > 0) timerSec--;
+      const m = String(Math.floor(timerSec / 60)).padStart(2, '0');
+      const s = String(timerSec % 60).padStart(2, '0');
+      el.textContent = `${m}:${s}`;
+      el.style.color = timerSec <= 45 ? '#fca5a5' : (timerSec <= 120 ? '#fcd34d' : '#6ee7b7');
+    }, 1000);
+  }
+</script>
+</body>
+</html>

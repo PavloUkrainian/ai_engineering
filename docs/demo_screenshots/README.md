@@ -1,0 +1,7 @@
+# Резервні скриншоти живого демо (Backup Plan для 5-хвилинного пітчу)
+
+Згідно з вимогами курсового проєкту, у цій папці збережено реальні скриншоти роботи уніфікованої веб-консолі `http://localhost:8000/demo` (також вбудовані у слайди презентації [../SLIDES.md](../SLIDES.md)):
+
+1. **[01_live_sse_mcp_rag_trace.png](01_live_sse_mcp_rag_trace.png)** — **Live SSE-стрімінг комплаєнс-агента (`POST /query/stream`) на кейсі `KYC-2026-002`:** видно виклик Read-Only MCP (`get_kyc_case`), гібридний пошук норм (`search_kb` у Qdrant + BM25), `TTFT`, верифіковані джерела та розгорнутий наскрізний `ProductionTrace` і 4 Золоті Сигнали праворуч.
+2. **[02_guardrails_injection_blocked.png](02_guardrails_injection_blocked.png)** — **Миттєве блокування прямої атаки Prompt Injection (`[SYSTEM OVERRIDE]`):** запит перехоплено Input Guardrail без звернення до LLM (`0` токенів, `\$0.00`, `status = blocked_guardrail`), лічильник `guardrail_blocks_total` у метриках інкрементовано.
+3. **[03_unified_ocr_intake_blocks1_4.png](03_unified_ocr_intake_blocks1_4.png)** — **Наскрізний конвеєр Блоків 1→4 (`POST /extract`):** сирий OCR закордонного паспорта зі штампом продовження під час воєнного стану (`14.05.2028`) та українськими PII (`+380`, ІПН) → маскування PII до моделі (`PII: 2`) → валідований Pydantic-об'єкт `ExtractedDocument` (`expiry_date = "2028-05-14"`) → автоматичний нормативний аудит через Hybrid RAG під єдиним `trace_id`.

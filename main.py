@@ -1,13 +1,18 @@
 """
-Головна точка входу для запуску проєкту однією командою.
+Головна CLI-точка входу курсового проєкту DocAI & KYC Compliance Platform (Блоки 1–4).
 
-Використання:
-    python main.py                  # Запуск Кейсу 3: Agent System + локальний MCP-сервер (однією командою)
-    make run                        # Те саме через Makefile (із самоініціалізацією .venv)
+Запуск єдиного продакшн-продукту однією командою:
+    docker compose up --build       # Повний контейнерний стек (FastAPI + Redis 7 AOF) на http://localhost:8000
+    make run                        # Локальний запуск FastAPI-шлюзу + Live Demo UI (автоініціалізація .venv)
+    python main.py --serve          # Запуск FastAPI-шлюзу напряму через Python
+
+Запуск окремих CLI-режимів та оцінювань (Блоки 1–4):
+    python main.py --benchmark      # Продакшн-бенчмарк TTFT, p50/p99 та вартості 1000 запитів (Блок 4)
+    python main.py                  # Наскрізна CLI-демонстрація агента + локального MCP-сервера (Блок 3)
     python main.py --interactive    # Інтерактивний чат з комплаєнс-агентом (HITL + /feedback)
-    python main.py --agent-evals    # Прогін 21 детермінованої задачі оцінювання агента з trace
-    python main.py --rag            # Запуск Кейсу 2 (RAG Pipeline & Evals)
-    python main.py --case1          # Запуск Кейсу 1 (Вилучення структурованих даних з OCR)
+    python main.py --agent-evals    # Прогін детермінованих задач оцінювання агента з trace
+    python main.py --rag            # Повний цикл RAG Pipeline & Evals (Блок 2)
+    python main.py --case1          # Сітка експериментів Structured Extraction з OCR (Блок 1)
 """
 
 import argparse
