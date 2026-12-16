@@ -20,9 +20,12 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
@@ -62,6 +65,9 @@ class AlertManager:
         consecutive_failures_threshold: int = 3,
         cooldown_seconds: float = 300.0,
         budget_warn_percent: float = 90.0,
+        webhook_url: Optional[str] = None,
+        webhook_timeout_seconds: float = 3.0,
+        webhook_sync: bool = False,
     ):
         self.log_path = Path(log_path) if log_path is not None else None
         self.window_seconds = window_seconds
@@ -70,6 +76,10 @@ class AlertManager:
         self.consecutive_failures_threshold = consecutive_failures_threshold
         self.cooldown_seconds = cooldown_seconds
         self.budget_warn_percent = budget_warn_percent
+        env_webhook = os.getenv("ALERT_WEBHOOK_URL", "").strip()
+        self.webhook_url: Optional[str] = webhook_url if webhook_url is not None else (env_webhook or None)
+        self.webhook_timeout_seconds = webhook_timeout_seconds
+        self.webhook_sync = webhook_sync
 
         self._lock = threading.Lock()
         # Елементи вікна: (monotonic_ts, primary_failed_bool, error_reason)
@@ -83,6 +93,33 @@ class AlertManager:
         if last_ts is None:
             return True
         return (now_mono - last_ts) >= self.cooldown_seconds
+
+    def _deliver_webhook(self, event: AlertEvent, payload: Dict[str, Any]) -> None:
+        if not self.webhook_url:
+            return
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self.webhook_url,
+            data=body,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.webhook_timeout_seconds) as resp:
+                status_code = getattr(resp, "status", resp.getcode())
+                event.details["webhook_delivery"] = {
+                    "delivered": 200 <= status_code < 300,
+                    "status_code": status_code,
+                    "url": self.webhook_url,
+                }
+                logger.info("Webhook-алерт %s доставлено (%s): HTTP %s", event.alert_id, self.webhook_url, status_code)
+        except Exception as exc:
+            event.details["webhook_delivery"] = {
+                "delivered": False,
+                "error": str(exc),
+                "url": self.webhook_url,
+            }
+            logger.warning("Не вдалося доставити webhook-алерт %s на %s: %s", event.alert_id, self.webhook_url, exc)
 
     def _emit_alert(self, event: AlertEvent, dedup_key: str, now_mono: float) -> AlertEvent:
         self._last_fired_by_rule[dedup_key] = now_mono
@@ -104,6 +141,15 @@ class AlertManager:
                     f.write(json.dumps(payload, ensure_ascii=False) + "\n")
             except Exception as exc:
                 logger.warning("Не вдалося записати алерт у лог-файл: %s", exc)
+        if self.webhook_url:
+            if self.webhook_sync:
+                self._deliver_webhook(event, payload)
+            else:
+                threading.Thread(
+                    target=self._deliver_webhook,
+                    args=(event, payload),
+                    daemon=True,
+                ).start()
         return event
 
     def record_llm_outcome(

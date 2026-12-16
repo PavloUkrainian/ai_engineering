@@ -178,14 +178,17 @@ class PIIGuard:
         # 4. Українські телефони (+380..., 380..., 0XX...) — до 10-значного РНОКПП!
         current = _UA_PHONE_RE.sub(lambda _: _inc("UA_PHONE"), current)
 
-        # 5. Український РНОКПП / ІПН (будь-який окремий 10-значний числовий ідентифікатор після відсікання IBAN/карток/+380 телефонів,
-        # включно як з валідними за Modulo-11 кодами, так і з номерами з помилкою контрольної цифри або без слова "ІПН" поруч)
+        # 5. Український РНОКПП / ІПН: 10 цифр лише якщо проходить Modulo-11 (+ реалістична дата) АБО є контекст ІПН/РНОКПП
+        snap_10 = current
+
         def _replace_rnokpp(m: re.Match) -> str:
             digits = m.group(0)
-            ephemeral_rnokpps.append(digits)
-            return _inc("UA_RNOKPP")
+            if _looks_like_plausible_rnokpp(digits, snap_10, m.start()):
+                ephemeral_rnokpps.append(digits)
+                return _inc("UA_RNOKPP")
+            return digits
 
-        current = _TEN_DIGITS_RE.sub(_replace_rnokpp, current)
+        current = _TEN_DIGITS_RE.sub(_replace_rnokpp, snap_10)
 
         # 6. Українська 9-значна ID-картка (00XXXXXXX або 9 цифр у контексті документа/паспорта)
         current = _UA_IDCARD_DIRECT_RE.sub(lambda _: _inc("UA_IDCARD"), current)

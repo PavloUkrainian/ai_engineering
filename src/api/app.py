@@ -24,7 +24,7 @@ import uuid
 from typing import Any, AsyncGenerator, Dict, Literal, Optional, Set
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
-from fastapi.responses import JSONResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from openai import AsyncOpenAI
 import redis.asyncio as aioredis
 
@@ -36,6 +36,7 @@ from src.api.async_runtime import (
     AsyncHybridRetriever,
     AsyncMCPStdioClient,
 )
+from src.api.demo_ui import DEMO_CONSOLE_HTML
 from src.api.jobs import RedisJobManager
 from src.api.redis_layer import (
     RedisRateLimiterAndBudget,
@@ -54,6 +55,9 @@ from src.api.schemas import (
     JobCreateResponse,
     JobItemResultSchema,
     JobStatusResponse,
+    OCRExtractionBlockSchema,
+    OCRIntakeRequest,
+    OCRIntakeResponse,
     QueryRequest,
     QueryResponse,
     StageLatencySchema,
@@ -61,6 +65,7 @@ from src.api.schemas import (
     TracesListResponse,
 )
 from src.config import settings
+from src.guardrails.injection import OutputGuard, PromptInjectionGuard
 from src.guardrails.pii import PIIGuard, install_global_log_pii_filter
 from src.observability.alerts import AlertManager
 from src.observability.metrics import MetricsCollector
@@ -232,9 +237,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DocAI & KYC Compliance Hardened Production API",
-    description="Кейс 4: Production FastAPI Gateway з Redis-кешем, атомарним rate limiting, бюджетом, Guardrails, Observability та Failover.",
-    version="4.0.0",
+    title="DocAI & KYC Compliance Unified Production Platform (Blocks 1–4)",
+    description=(
+        "Єдиний продакшн-продукт курсового проєкту AI Engineering: "
+        "OCR Structured Extraction (Блок 1) + Normative Hybrid RAG із цитатами [chunk_id] (Блок 2) + "
+        "Compliance Agent & Read-Only MCP (Блок 3) + Guardrails, Redis Cache/RateLimit/Jobs, Observability & Failover (Блок 4)."
+    ),
+    version="4.1.0",
     lifespan=lifespan,
 )
 
@@ -341,6 +350,13 @@ def _merge_faults(req_faults: list[str]) -> FaultInjector:
 # =====================================================================
 # ЕНДПОІНТИ API
 # =====================================================================
+
+@app.get("/", response_class=HTMLResponse, include_in_schema=False)
+@app.get("/demo", response_class=HTMLResponse, tags=["Demo Console"])
+async def live_demo_console() -> HTMLResponse:
+    """Інтерактивна веб-консоль демонстрації єдиного продукту (Блоки 1–4) для живого пітчу та перевірки."""
+    return HTMLResponse(content=DEMO_CONSOLE_HTML)
+
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
 async def health_check(request: Request) -> HealthResponse:
@@ -693,10 +709,59 @@ async def query_agent_sse_stream(
                 )
                 return
 
+            sentence_buffer = ""
+            is_tainted = False
+            stream_blocked = False
+            sent_any_token = False
+
+            def _split_complete_sentences(buf: str) -> tuple[list[str], str]:
+                """Виділяє завершені речення (закінчуються на . ! ? або перенос рядка) для покрокової перевірки."""
+                parts: list[str] = []
+                last_idx = 0
+                for idx, ch in enumerate(buf):
+                    if ch in ".!?\n":
+                        # Включаємо пробіл після розділового знака, якщо він є
+                        end_idx = idx + 1
+                        if end_idx < len(buf) and buf[end_idx] == " ":
+                            end_idx += 1
+                        parts.append(buf[last_idx:end_idx])
+                        last_idx = end_idx
+                return parts, buf[last_idx:]
+
+            async def _flush_safe_chunk(chunk: str) -> None:
+                nonlocal stream_blocked, sent_any_token
+                if not chunk or stream_blocked:
+                    return
+                masked_chunk = PIIGuard.mask_text(chunk)
+                out_check = OutputGuard.validate_output(
+                    masked_chunk,
+                    document_injection_tainted=is_tainted,
+                )
+                if not out_check.is_valid:
+                    stream_blocked = True
+                    return
+                sent_any_token = True
+                await queue.put(_format_sse("token", {"delta": masked_chunk}))
+
             async def _on_delta(text_piece: str) -> None:
-                await queue.put(_format_sse("token", {"delta": PIIGuard.mask_text(text_piece)}))
+                nonlocal sentence_buffer
+                if stream_blocked:
+                    return
+                sentence_buffer += text_piece
+                if is_tainted:
+                    # Якщо виявлено taint у документах — буферизуємо всю відповідь до фінальної перевірки
+                    return
+                complete_sentences, sentence_buffer = _split_complete_sentences(sentence_buffer)
+                for sentence in complete_sentences:
+                    await _flush_safe_chunk(sentence)
+                    if stream_blocked:
+                        sentence_buffer = ""
+                        break
 
             async def _on_stage(stage_name: str, info: Dict[str, Any]) -> None:
+                nonlocal is_tainted
+                if stage_name == "tool_call" and info.get("status") == "tainted_doc_sanitized":
+                    is_tainted = True
                 await queue.put(_format_sse("stage", {"stage": stage_name, **info}))
 
             async def _runner():
@@ -727,6 +792,21 @@ async def query_agent_sse_stream(
                 yield item
 
             outcome = await task
+            if outcome.injection_blocked or stream_blocked:
+                sentence_buffer = ""
+                if not sent_any_token:
+                    yield _format_sse("token", {"delta": outcome.answer})
+            elif sentence_buffer:
+                masked_tail = PIIGuard.mask_text(sentence_buffer)
+                tail_check = OutputGuard.validate_output(
+                    masked_tail,
+                    document_injection_tainted=is_tainted or outcome.document_injection_detected,
+                )
+                if tail_check.is_valid:
+                    yield _format_sse("token", {"delta": masked_tail})
+                elif not sent_any_token:
+                    yield _format_sse("token", {"delta": outcome.answer})
+
             outcome.latency_breakdown.cache_lookup_ms = cache_lookup_ms
             outcome.latency_breakdown.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
@@ -1000,3 +1080,143 @@ async def get_single_trace(
     if tr is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trace '{trace_id}' не знайдено.")
     return TraceRecordSchema(**tr)
+
+
+@app.post("/extract", response_model=OCRIntakeResponse, tags=["Unified OCR & KYC Intake (Blocks 1-4)"])
+@app.post("/v1/extract", response_model=OCRIntakeResponse, include_in_schema=False)
+async def extract_and_audit_document(
+    payload: OCRIntakeRequest,
+    request: Request,
+    response: Response,
+    api_key: str = Depends(enforce_rate_and_budget),
+    orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
+    rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
+    metrics: MetricsCollector = Depends(get_metrics),
+    trace_store: TraceStore = Depends(get_trace_store),
+    alerts: AlertManager = Depends(get_alert_manager),
+) -> OCRIntakeResponse:
+    """
+    Наскрізний ендпоінт єдиного продукту (Блоки 1–4):
+    1) Маскування українських PII та перевірка Prompt Injection ДО виклику LLM;
+    2) Асинхронне вилучення структурованої Pydantic-схеми `ExtractedDocument` із сирого OCR + 1 спроба Self-Correction (Блок 1);
+    3) Автоматична комплаєнс-оцінка вилученого профілю документа за корпусом Hybrid RAG (`[chunk_id]`) і реєстром MCP (Блоки 2–3);
+    4) Єдиний `trace_id`, Redis Rate Limiting & Daily Budget, Failover без HTTP 500 та метрики 4 Золотих Сигналів (Блок 4).
+    """
+    trace_id = f"tr_{uuid.uuid4().hex[:12]}"
+    response.headers["X-Trace-Id"] = trace_id
+    metrics.inc_inflight()
+
+    try:
+        fault_inj = _merge_faults(list(payload.faults))
+        outcome = await orchestrator.execute_ocr_intake(
+            raw_ocr_text=payload.ocr_text,
+            run_compliance_check=payload.run_compliance_check,
+            compliance_question=payload.compliance_question,
+            case_id=payload.case_id,
+            user_id=payload.user_id,
+            caller_group=payload.caller_group,
+            extraction_prompt_version=payload.extraction_prompt_version,
+            agent_prompt_version=payload.agent_prompt_version,
+            fault_injector=fault_inj,
+            trace_id=trace_id,
+        )
+
+        tot_tokens = (
+            outcome.cost_breakdown.llm_input_tokens
+            + outcome.cost_breakdown.llm_output_tokens
+            + outcome.cost_breakdown.embedding_tokens
+        )
+        _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage(
+            api_key=api_key,
+            tokens_used=tot_tokens,
+            cost_usd=outcome.cost_breakdown.total_cost_usd,
+        )
+        key_prefix = api_key[:6]
+        metrics.update_key_budget_utilization(key_prefix, util_pct)
+        alerts.check_key_budget_burn(
+            api_key_prefix=key_prefix,
+            utilization_percent=util_pct,
+            used_usd=new_usd,
+            limit_usd=rate_limiter.daily_usd_budget,
+            trace_id=trace_id,
+        )
+
+        metrics.record_http_status(request.url.path, status.HTTP_200_OK)
+        metrics.record_guardrail_event(
+            pii_redactions=outcome.pii_redacted_count,
+            input_injection_blocked=outcome.injection_blocked,
+            document_injection_detected=outcome.document_injection_detected,
+            output_compromised_blocked=False,
+        )
+        metrics.record_completed_query(
+            e2e_ms=outcome.latency_breakdown.total_e2e_ms,
+            ttft_ms=outcome.latency_breakdown.ttft_ms,
+            stages_ms=outcome.latency_breakdown.to_dict(),
+            cache_state="bypass",
+            input_tokens=outcome.cost_breakdown.llm_input_tokens,
+            output_tokens=outcome.cost_breakdown.llm_output_tokens,
+            embedding_tokens=outcome.cost_breakdown.embedding_tokens,
+            cost_usd=outcome.cost_breakdown.total_cost_usd,
+            is_refusal=False,
+            stop_reason=outcome.status,
+            fallback_used=outcome.fallback_used,
+            degraded=outcome.degraded,
+            is_sse=False,
+        )
+
+        ans_preview = (outcome.compliance_answer or outcome.validation_error or "ExtractedDocument OK")[:300]
+        trace_store.record(
+            ProductionTrace(
+                trace_id=trace_id,
+                timestamp=utc_now_iso(),
+                endpoint="POST /extract",
+                api_key_prefix=key_prefix,
+                caller_group=payload.caller_group,
+                masked_query=outcome.masked_ocr_preview,
+                masked_answer_preview=ans_preview,
+                status=outcome.status,
+                stop_reason=f"ocr_{outcome.validation_status}",
+                model_used=outcome.model_used,
+                prompt_version=f"ocr_{payload.extraction_prompt_version}+agent_{payload.agent_prompt_version}",
+                cache_hit=False,
+                fallback_used=outcome.fallback_used,
+                fallback_reason=outcome.fallback_reason,
+                degraded=outcome.degraded,
+                is_refusal=False,
+                pii_redacted_count=outcome.pii_redacted_count,
+                injection_blocked=outcome.injection_blocked,
+                document_injection_detected=outcome.document_injection_detected,
+                latency_breakdown=outcome.latency_breakdown,
+                cost_breakdown=outcome.cost_breakdown,
+                spans=outcome.spans,
+            )
+        )
+
+        return OCRIntakeResponse(
+            trace_id=trace_id,
+            status=outcome.status,  # type: ignore[arg-type]
+            model_used=outcome.model_used,
+            extraction=OCRExtractionBlockSchema(
+                valid=outcome.extraction_valid,
+                validation_status=outcome.validation_status,  # type: ignore[arg-type]
+                repair_attempts=outcome.repair_attempts,
+                document=outcome.extracted_document,
+                validation_error=outcome.validation_error,
+            ),
+            compliance_answer=outcome.compliance_answer,
+            tools_called=outcome.tools_called,
+            citations=outcome.citations,
+            fallback_used=outcome.fallback_used,
+            fallback_reason=outcome.fallback_reason,
+            degraded=outcome.degraded,
+            guardrails=GuardrailsSummarySchema(
+                pii_redacted_count=outcome.pii_redacted_count,
+                pii_types=outcome.pii_types,
+                injection_blocked=outcome.injection_blocked,
+                document_injection_detected=outcome.document_injection_detected,
+            ),
+            latency_ms=StageLatencySchema(**outcome.latency_breakdown.to_dict()),
+            usage=CostUsageSchema(**outcome.cost_breakdown.to_dict()),
+        )
+    finally:
+        metrics.dec_inflight()
