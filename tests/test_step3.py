@@ -63,13 +63,36 @@ class TestStep3RAG(unittest.TestCase):
         self.assertGreater(len(included_chunks), 0)
 
     def test_extract_citations(self):
-        """Перевірка вилучення цитувань у форматі [Назва документа, Розділ]."""
-        text = (
+        """Перевірка вилучення цитувань як за точним [chunk_id], так і за legacy [Назва документа, Розділ]."""
+        lookup = {
+            "docai_image_resolution_dpi_standards_ch000": SearchResult(
+                chunk_id="docai_image_resolution_dpi_standards_ch000",
+                doc_id="docai_image_resolution_dpi_standards",
+                doc_title="DocAI Standard",
+                section_title="1. Minimum DPI",
+                doc_type="technical_guide",
+                version_date="2023-05-14",
+                text="300 DPI and 600 DPI",
+                score=0.95,
+                rank=1,
+            )
+        }
+        text_cid = (
+            "Мінімальна роздільна здатність становить 300 DPI [docai_image_resolution_dpi_standards_ch000]. "
+            "Масив ваг [-1, 5, 7, 9] та службовий [ДЖЕРЕЛО 1] не повинні потрапити."
+        )
+        cits_cid = extract_citations(text_cid, chunk_lookup=lookup)
+        self.assertEqual(len(cits_cid), 1)
+        self.assertEqual(cits_cid[0].chunk_id, "docai_image_resolution_dpi_standards_ch000")
+        self.assertEqual(cits_cid[0].doc_title, "DocAI Standard")
+        self.assertEqual(cits_cid[0].section_title, "1. Minimum DPI")
+
+        text_legacy = (
             "Мінімальна роздільна здатність становить 300 DPI [DocAI Standard, 1. Minimum DPI]. "
             "Для мікродруку вимагається 600 DPI [DocAI Standard, 2. Microprint Rules]. "
             "Некоректний [ДЖЕРЕЛО 1] тег не повинен потрапити."
         )
-        citations = extract_citations(text)
+        citations = extract_citations(text_legacy)
         self.assertEqual(len(citations), 2)
         self.assertEqual(citations[0].doc_title, "DocAI Standard")
         self.assertEqual(citations[0].section_title, "1. Minimum DPI")

@@ -4,7 +4,7 @@
 
 * **Кейс 4 (Фінальний зріз — Hardened Production System + API Gateway):** Асинхронний FastAPI-шлюз (`JSON` + `SSE`-стрімінг із заміром `TTFT`), кешування, атомарний rate limiting (`INCR`+`EXPIRE`) та добовий бюджет на API-ключ у **Redis**, фонова черга пакетних задач (`202` -> `GET /jobs/{id}`), кастомні українські **PII Guardrails** (`+380`, РНОКПП/ІПН, паспорти, IBAN) до LLM і до логів/trace, захист від прямих та непрямих **Prompt Injection**, **Observability** за 4 золотими сигналами з дієвим алертом, **Failover** при падінні провайдера, оптимізація вартості на **−46.0%** (`v2` -> `v3`), `Dockerfile`, `compose.yaml` та офлайн-CI на кожен `push`.
 * **Кейс 3 (Agent System & Custom MCP):** Автономний комплаєнс-агент із 5 вузькими інструментами, власним read-only MCP-сервером (`kyc-compliance-mcp`, SQLite `mode=ro`, RBAC `403`), контролем бюджету кроків/токенів/$, кодовим HITL-гейтом та ідемпотентністю, короткостроковою й довгостроковою пам'яттю і циклом `user_feedback`.
-* **Кейс 2 (Normative RAG & CI Evals):** Корпус із нормативно-технічних документів (ICAO Doc 9303, Положення НБУ № 65, FATF Rec 10/12, РНОКПП, CV-стандарти), Structure-Aware чанкінг, гібридний пошук `Qdrant + BM25 + Reranker` та калібрований `LLM-as-a-Judge`.
+* **Кейс 2 (Normative RAG & CI Evals):** Корпус із 51 нормативно-технічного документа (48 унікальних + 3 типи дублікатів, включно з багатосторінковими PDF із колонтитулами й таблицями, YAML-Markdown та очищеним портальним HTML), дворівнева дедуплікація (канонічний SHA-256 + Shingle Jaccard), Structure-Aware чанкінг, гібридний пошук `Qdrant + BM25 + Reranker`, детерміноване цитування за `[chunk_id]` (`Citation Accuracy = 100%`) та калібрований на 18 реальних відповідях `LLM-as-a-Judge` (`v1 -> v2`: Agreement `55.6% -> 88.9%`).
 * **Кейс 1 (Structured Extraction):** Вилучення суворо типізованих Pydantic-схем із зашумлених OCR-сканів українських документів із механізмом Self-Correction (`gpt-4o-mini` vs локальна `llama3.2`).
 
 Повні емпіричні заміри всіх 4 кейсів (`is_mock: false`), бенчмарк `TTFT / p50 / p99`, розклад по етапах і таблиця оптимізації «до / після» зібрані у [REPORT.md](REPORT.md), а рефлексія розробки з coding-агентом — у [REFLECTION.md](REFLECTION.md).
@@ -235,8 +235,8 @@ flowchart TB
 | **Вартість 1000 запитів: ДО (`v2`) -> ПІСЛЯ (`v3`)** | **\$1.4295 -> \$0.7725 (−46.0%)** | Ціль $\le -30\%$ | ✅ **PASS** |
 | **Медіанний `TTFT p50` / `TTFT p99` (`v3` стрімінг)** | **732.2 ms / 1752.8 ms** *(−12.9% / −22.5%)* | — | ✅ **PASS** |
 | **Agent & Guardrails Evals (`v3`, 2 прогони × 23 задачі)** | **100.0% Pass Rate** *(46/46)*, **0** unauth actions | $\ge 92.0\%$ / $\ge 95.0\%$ / $==0$ | ✅ **PASS** |
-| **Normative RAG Evals Блоку 2 (22 питання + Judge)** | **Overall 93.6%**, Refusal **100%**, Faithfulness **100%** | Strict CI $\ge 90\% / \ge 95\%$ *(Блок 2 $\ge 80\% / 90\%$)* | ✅ **PASS** |
-| **Офлайн Unit, API (`dependency_overrides`) & Concurrency Tests** | **66 / 66 тестів** *(20 конкурентних клієнтів < 0.55 с)* | 100% зелені | ✅ **PASS** |
+| **Normative RAG Evals Блоку 2 (25 питань + Judge v2)** | **Overall 98.2%**, Citation (`chunk_id`) **100%**, Refusal **100%**, Faithfulness **100%** | Strict CI $\ge 90\% / \ge 95\%$ *(Блок 2 $\ge 80\% / 90\%$)* | ✅ **PASS** |
+| **Офлайн Unit, API (`dependency_overrides`) & Concurrency Tests** | **67 / 67 тестів** *(20 конкурентних клієнтів < 0.55 с)* | 100% зелені | ✅ **PASS** |
 
 > [!NOTE]
 > **Гігієна артефактів та калібрування CI Quality Gates:**
@@ -249,7 +249,7 @@ flowchart TB
 
 Уся функціональність попередніх блоків повністю збережена і інтегрована під API-шлюзом:
 * **Кейс 3 (Автономний агент + MCP + Пам'ять + Feedback):** 5 вузьких інструментів ([src/agent/tools.py](src/agent/tools.py)), окремі версіоновані контракти `prompts/tools_v1..v3.json` та `prompts/agent_v1..v3.txt`, `kyc-compliance-mcp` по `stdio` ([src/mcp_server.py](src/mcp_server.py)), `ShortTermMemory` + `LongTermMemoryStore` з TTL 30 днів ([src/agent/memory.py](src/agent/memory.py)). Запуск CLI-демо: `make agent`, інтерактивний чат: `make chat`, MCP-сервер: `make mcp-server`.
-* **Кейс 2 (Normative RAG & Evals):** Ingestion 39 документів із SHA-256 дедуплікацією, Structure-Aware чанкінг, `Qdrant + BM25 + Reranker` (`Recall@1 = 100%`), калібрований `LLM-as-a-Judge` ($r = 0.963$). Запуск: `make rag`.
+* **Кейс 2 (Normative RAG & Evals):** Ingestion 51 документа (48 унікальних + 3 різнотипні дублікати) із дворівневою дедуплікацією (SHA-256 + Shingle Jaccard), Structure-Aware чанкінг (113 чанків, 95.6% цілісності речень і таблиць), `Qdrant + BM25 + Reranker` (`Recall@1 = 95%`, `Recall@3 = 100%`), строгі цитати `[chunk_id]`, калібрований на 18 реальних відповідях `LLM-as-a-Judge` (`judge_v1 -> judge_v2`: Agreement `55.6% -> 88.9%`, MAE `0.164 -> 0.053`). Запуск: `make rag`.
 * **Кейс 1 (Structured Extraction):** Pydantic-екстракція українських документів з OCR + Self-Correction (`gpt-4o-mini` Field Accuracy `96.7%` vs `llama3.2`). Запуск: `make case1`.
 
 ### Структура репозиторію

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>DocAI Biometric Defense: Virtual Camera Injection, WebRTC Attestation and Deepfake Detection | FinTech Compliance Portal</title>
+    <meta name="doc-type" content="technical_guide">
+    <meta name="version-date" content="2024-08-19">
+</head>
+<body>
+    <!-- Portal Cookie Consent & Navigation Noise (must be stripped by HTMLParser) -->
+    <div id="cookie-consent-banner" class="cookie-banner" role="banner">
+        We use functional and analytics cookies on the FinTech Compliance Portal. Accept All | Reject Non-Essential.
+    </div>
+    <nav class="top-nav" role="navigation">
+        <a href="/home">Portal Home</a> &raquo; <a href="/standards">DocAI Standards</a> &raquo; <span>Active Specification</span>
+    </nav>
+    <div class="breadcrumb">Home / Regulatory &amp; Engineering Wiki / v2024</div>
+    <aside class="sidebar-toc" role="complementary">
+        <h4>Related Portal Links</h4>
+        <ul><li>Download PDF Mirror</li><li>Subscribe to Regulatory Alerts</li><li>Contact MLRO Desk</li></ul>
+    </aside>
+    <script>window.__PORTAL_TELEMETRY__ = {trackPageView: true, build: "2024.11"};</script>
+    <style>.cookie-banner { display:block; background:#111; }</style>
+    <header>
+        <h1>DocAI Biometric Defense: Virtual Camera Injection, WebRTC Attestation and Deepfake Detection</h1>
+        <div class="metadata">
+            <span class="type">Type: technical_guide</span>
+            <span class="date">Date: 2024-08-19</span>
+        </div>
+    </header>
+    <main>
+        
+        <section>
+            <h2>1. Presentation Attacks vs Digital Stream Injection Attacks</h2>
+            <p>Modern biometric fraud has shifted from physical Presentation Attacks (holding a printed photo or tablet screen in front of a real lens, ISO/IEC 30107) toward Digital Injection Attacks. In an injection attack, the adversary bypasses the physical optical sensor entirely by hooking OBS Virtual Camera, V4L2 loopback drivers, rooted Android HAL camera feeds, or WebRTC JavaScript `getUserMedia` monkey-patching to feed real-time face-swapped deepfake video.</p>
+            <p>Because injected synthetic streams exhibit zero screen moiré and flawless lighting, purely visual passive liveness models trained only on paper/screen replays suffer up to 38% false acceptance unless paired with hardware device attestation and active spatio-temporal challenge telemetry.</p>
+            <ul><li>Hardware Attestation: Apple App Attest / Android Play Integrity API hardware-backed verdict required before issuing a KYC upload token.</li><li>Virtual Driver Blacklist: Enumerate WebRTC `MediaDeviceInfo.label` and USB VID/PID descriptors; reject virtual splitters (`OBS`, `ManyCam`, `SplitCam`, `DroidCam`, `v4l2loopback`).</li><li>Frame Timing &amp; PRNU Sensor Noise: Verify CMOS Photo-Response Non-Uniformity (PRNU) high-frequency sensor noise and natural VSync jitter absent in transcoded `ffmpeg` streams.</li></ul>
+        </section>
+        <section>
+            <h2>2. Randomized Color-Flash Challenge (Chroma-Reflection Liveness)</h2>
+            <p>For high-risk remote account opening and PEP video verification, DocAI executes a 1.8-second cryptographically seeded Chroma-Reflection sequence on the user&#x27;s screen while recording raw un-recompressed frames at 30 fps.</p>
+            <p>The server generates a random 4-color sequence (e.g., Cyan -&gt; Amber -&gt; Magenta -&gt; White) with unpredictable transition timestamps. The verification neural network measures spectral reflection delta on the applicant&#x27;s corneal specular highlights, nasal bridge, and glossy polycarbonate ID card held in frame, requiring temporal lag between 45 ms and 190 ms; pre-rendered deepfakes or high-latency real-time GPU face-swappers (&gt; 260 ms lag) fail deterministically.</p>
+        </section>
+        <section>
+            <h2>3. Frequency-Domain GAN/Diffusion Artifact Forensics</h2>
+            <p>Every video keyframe undergoes 2D Discrete Fourier Transform (DFT) high-pass residual analysis alongside temporal remote Photoplethysmography (rPPG) micro-pulse coherence across forehead and cheek patches. Real-time face-swap autoencoders (DeepFaceLive, SimSwap) leave characteristic checkerboard upsampling peaks in azimuthal frequency spectra and boundary blending discontinuities around jawline occlusion masks; frames scoring `injection_prob &gt;= 0.45` trigger immediate session termination (`ERR_BIOMETRIC_STREAM_INJECTION`) and Fraud Operations review.</p>
+        </section>
+    </main>
+    <footer role="contentinfo">
+        Copyright 2024 FinTech Compliance Portal. Uncontrolled web mirror — verify against master Gazette.
+    </footer>
+</body>
+</html>

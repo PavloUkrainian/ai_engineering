@@ -66,10 +66,23 @@ def run_evals(ci_mode: bool = False):
     with open(calib_out_path, "w", encoding="utf-8") as f:
         json.dump(calib_results, f, ensure_ascii=False, indent=2)
 
-    print(f"Зразків для калібрування: {calib_results['samples_count']}")
-    print(f"Узгодженість із людиною (Agreement Rate): {calib_results['agreement_rate_percent']}% (допуск +/- 0.15)")
-    print(f"Середня абсолютна помилка (MAE): {calib_results['mean_absolute_error']}")
-    print(f"Кореляція Пірсона: {calib_results['pearson_correlation']}")
+    print(f"Зразків для калібрування (реальні відповіді RAG): {calib_results['samples_count']}")
+    if "before_calibration_v1" in calib_results:
+        b = calib_results["before_calibration_v1"]
+        d = calib_results["calibration_delta"]
+        print(
+            f"ДО калібрування (judge_v1):    Agreement={b['agreement_rate_percent']}% | "
+            f"MAE={b['mean_absolute_error']} | Pearson r={b['pearson_correlation']}"
+        )
+        print(
+            f"ПІСЛЯ калібрування (judge_v2): Agreement={calib_results['agreement_rate_percent']}% "
+            f"(+{d['agreement_rate_gain_pp']} в.п.) | MAE={calib_results['mean_absolute_error']} "
+            f"(-{d['mae_reduction']}) | Pearson r={calib_results['pearson_correlation']}"
+        )
+    else:
+        print(f"Узгодженість із людиною (Agreement Rate): {calib_results['agreement_rate_percent']}% (допуск +/- 0.15)")
+        print(f"Середня абсолютна помилка (MAE): {calib_results['mean_absolute_error']}")
+        print(f"Кореляція Пірсона: {calib_results['pearson_correlation']}")
     print(f"Результати калібрування збережено у: {calib_out_path}")
     print("-" * 90)
 

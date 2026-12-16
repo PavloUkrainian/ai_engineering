@@ -110,27 +110,112 @@ class StructureAwareChunker:
         return chunks
 
     def _split_large_section(self, text: str) -> List[str]:
-        """Розбиття великої секції по абзацах або реченнях."""
-        paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
-        result = []
-        current_part = []
+        """
+        Розбиття великої секції (> target_max_tokens) зі збереженням цілісності таблиць, списків та речень:
+        1) Атомарні блоки (Markdown/текстові таблиці з '|', кодові блоки ```...```) не розрізаються посеред рядка;
+        2) Наддовгі абзаци (> target_max_tokens) розбиваються по межах речень із sentence-level overlap.
+        """
+        raw_blocks = self._extract_atomic_blocks(text)
+        units: List[str] = []
+        for blk in raw_blocks:
+            if count_tokens(blk) <= self.target_max_tokens or self._is_table_or_code(blk):
+                units.append(blk)
+            else:
+                units.extend(self._split_paragraph_by_sentences(blk))
+
+        result: List[str] = []
+        current_part: List[str] = []
         current_len = 0
 
-        for p in paragraphs:
-            p_tokens = count_tokens(p)
-            if current_len + p_tokens > self.target_max_tokens and current_part:
+        for u in units:
+            u_tokens = count_tokens(u)
+            if current_len + u_tokens > self.target_max_tokens and current_part:
                 result.append("\n\n".join(current_part))
-                # Додаємо overlap з останнього абзацу
-                current_part = [current_part[-1], p] if count_tokens(current_part[-1]) <= self.overlap_tokens else [p]
+                # Контекстний overlap з хвоста попереднього чанка (останній блок або речення в межах overlap_tokens)
+                tail = current_part[-1]
+                if count_tokens(tail) <= self.overlap_tokens:
+                    current_part = [tail, u]
+                else:
+                    tail_sents = self._split_into_sentences(tail)
+                    overlap_tail = tail_sents[-1] if tail_sents and count_tokens(tail_sents[-1]) <= self.overlap_tokens else ""
+                    current_part = [overlap_tail, u] if overlap_tail else [u]
                 current_len = sum(count_tokens(x) for x in current_part)
             else:
-                current_part.append(p)
-                current_len += p_tokens
+                current_part.append(u)
+                current_len += u_tokens
 
         if current_part:
             result.append("\n\n".join(current_part))
 
         return result if result else [text]
+
+    @staticmethod
+    def _is_table_or_code(block: str) -> bool:
+        stripped = block.strip()
+        if stripped.startswith("```"):
+            return True
+        lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
+        table_lines = sum(1 for ln in lines if "|" in ln)
+        return len(lines) >= 2 and table_lines >= max(2, len(lines) // 2)
+
+    @staticmethod
+    def _extract_atomic_blocks(text: str) -> List[str]:
+        """Групує рядки в абзаци, утримуючи багаторядкові таблиці та списки цілісними блоками."""
+        blocks: List[str] = []
+        buf: List[str] = []
+        in_code = False
+
+        for line in text.split("\n"):
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_code = not in_code
+                buf.append(line)
+                if not in_code:
+                    blocks.append("\n".join(buf).strip())
+                    buf = []
+                continue
+
+            if in_code:
+                buf.append(line)
+                continue
+
+            if not stripped:
+                if buf:
+                    blocks.append("\n".join(buf).strip())
+                    buf = []
+            else:
+                buf.append(line)
+
+        if buf:
+            blocks.append("\n".join(buf).strip())
+        return [b for b in blocks if b]
+
+    @staticmethod
+    def _split_into_sentences(paragraph: str) -> List[str]:
+        # Уникаємо розриву на скороченнях типу "No. 65", "Art. 14", "ст. 8", "п. 2", "v1.0"
+        parts = re.split(r'(?<=[.!?])\s+(?=[A-ZА-ЯІЇЄҐ0-9«"\(\[])', paragraph.strip())
+        return [p.strip() for p in parts if p.strip()]
+
+    def _split_paragraph_by_sentences(self, paragraph: str) -> List[str]:
+        sentences = self._split_into_sentences(paragraph)
+        if len(sentences) <= 1:
+            return [paragraph]
+        sub_units: List[str] = []
+        cur: List[str] = []
+        cur_tok = 0
+        half_target = max(120, self.target_max_tokens - self.overlap_tokens)
+        for s in sentences:
+            st = count_tokens(s)
+            if cur and cur_tok + st > half_target:
+                sub_units.append(" ".join(cur))
+                cur = [s]
+                cur_tok = st
+            else:
+                cur.append(s)
+                cur_tok += st
+        if cur:
+            sub_units.append(" ".join(cur))
+        return sub_units
 
 
 class FixedSizeChunker:
@@ -187,9 +272,9 @@ def evaluate_chunking_strategy(chunks: List[Chunk]) -> Dict[str, Any]:
     token_counts = [c.token_count for c in chunks]
     char_counts = [c.char_count for c in chunks]
 
-    # Перевірка: чи закінчується чанк на повноцінне завершення речення (. ! ? або лапки)
+    # Перевірка: чи закінчується чанк на повноцінне завершення речення (. ! ? лапки або закритий рядок таблиці/коду)
     complete_sentence_ends = 0
-    sentence_end_pattern = re.compile(r'[\.\!\?]["\'»]?\s*$')
+    sentence_end_pattern = re.compile(r'(?:[\.\!\?]["\'»\)]?|\||```)\s*$')
 
     # Перевірка: чи містить чанк ясний контекст секції (а не фіксоване вікно)
     has_section_context = 0

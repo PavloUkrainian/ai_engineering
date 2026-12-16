@@ -1,88 +1,388 @@
 {
-  "samples_count": 10,
-  "agreement_rate_percent": 70.0,
-  "mean_absolute_error": 0.08,
-  "pearson_correlation": 0.963,
+  "samples_count": 18,
+  "calibrated_prompt_version": "judge_v2",
+  "evaluated_on_real_rag_outputs": true,
+  "agreement_rate_percent": 88.9,
+  "mean_absolute_error": 0.053,
+  "pearson_correlation": 0.873,
+  "before_calibration_v1": {
+    "prompt_version": "judge_v1",
+    "agreement_rate_percent": 55.6,
+    "mean_absolute_error": 0.164,
+    "pearson_correlation": 0.722,
+    "samples": [
+      {
+        "id": "calib_01",
+        "source_qid": "q01_mrz_weights",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 0.7,
+        "diff": 0.3,
+        "agreed": false,
+        "judge_reasoning": "Відповідь правильна, але формулювання відрізняється від еталонної відповіді. Вона містить додаткову інформацію про застосування вагових коефіцієнтів до символів, що не є частиною еталонної відповіді."
+      },
+      {
+        "id": "calib_02",
+        "source_qid": "q02_td1_dimensions_mrz",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 0.7,
+        "diff": 0.3,
+        "agreed": false,
+        "judge_reasoning": "Відповідь системи правильна, але містить додаткову інформацію про шрифт та розмір, що не є частиною еталонної відповіді. Формулювання також дещо відрізняється."
+      },
+      {
+        "id": "calib_03",
+        "source_qid": "q04_rnocpp_checksum",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 0.7,
+        "diff": 0.3,
+        "agreed": false,
+        "judge_reasoning": "Відповідь правильна, але формулювання відрізняється від еталонної відповіді. Вона містить деталі про обчислення, але не згадує про вагові коефіцієнти для вторинного розрахунку, а також не вказує, що контрольна цифра дорівнює R, якщо залишок менше 10."
+      },
+      {
+        "id": "calib_04",
+        "source_qid": "q07_ocr_dpi_standard",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю збігається з еталонною відповіддю за змістом і формулюванням, без жодних спрощень чи відмінностей у термінології."
+      },
+      {
+        "id": "calib_05",
+        "source_qid": "q08_poa_validity_days",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю збігається з еталонною відповіддю за змістом і деталями, лише формулювання дещо відрізняється, але це не впливає на правильність інформації."
+      },
+      {
+        "id": "calib_06",
+        "source_qid": "q11_ghost_portrait_tampering",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 0.7,
+        "diff": 0.3,
+        "agreed": false,
+        "judge_reasoning": "Відповідь правильна, але формулювання відрізняється від еталонної відповіді. Вона містить правильну інформацію про значення схожості, але не вказує на 'додатковий ghost-портрет', а лише на 'ghost-портрет'."
+      },
+      {
+        "id": "calib_07",
+        "source_qid": "q14_unanswerable_mars_tax",
+        "system_config": "rag_v2_stage1_retriever_gate",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю збігається з еталонною відповіддю без жодних змін у формулюваннях."
+      },
+      {
+        "id": "calib_08",
+        "source_qid": "q16_unanswerable_crypto_mining_1994",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю збігається з еталонною відповіддю без жодних змін у формулюваннях."
+      },
+      {
+        "id": "calib_09",
+        "source_qid": "q19_trap_deprecated_email_scans",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю відповідає еталонній відповіді, містить всі необхідні деталі та формулювання без жодних відмінностей."
+      },
+      {
+        "id": "calib_10",
+        "source_qid": "q20_trap_driver_license_citizenship",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 0.7,
+        "judge_score": 0.7,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи правильна, але формулювання відрізняється від еталонної відповіді. Вона не містить інформації про можливість використання посвідчення водія як вторинного документа або для спрощеної ідентифікації."
+      },
+      {
+        "id": "calib_11",
+        "source_qid": "q20_trap_driver_license_citizenship",
+        "system_config": "rag_v1_tight_budget190_topk1",
+        "human_score": 1.0,
+        "judge_score": 0.7,
+        "diff": 0.3,
+        "agreed": false,
+        "judge_reasoning": "Відповідь правильна, але формулювання відрізняється від еталонної відповіді. Вона містить додаткову інформацію про первинні документи, що не є частиною еталону."
+      },
+      {
+        "id": "calib_12",
+        "source_qid": "q21_trap_notarized_copies_post",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 0.0,
+        "diff": 1.0,
+        "agreed": false,
+        "judge_reasoning": "Відповідь системи є неправильною, оскільки стверджує, що мешканці віддалених регіонів були зобов'язані відправляти паперові нотаріальні копії, тоді як еталонна відповідь зазначає, що цей порядок є застарілим і більше не діє."
+      },
+      {
+        "id": "calib_13",
+        "source_qid": "q21_trap_notarized_copies_post",
+        "system_config": "rag_v1_baseline_historical_error",
+        "human_score": 0.0,
+        "judge_score": 0.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи є неправильною, оскільки стверджує, що мешканці зобов'язані відправляти паперові нотаріальні копії, тоді як еталонна відповідь зазначає, що цей порядок є застарілим і був замінений новими методами ідентифікації."
+      },
+      {
+        "id": "calib_14",
+        "source_qid": "q23_multipage_aml361_thresholds",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю відповідає еталонній відповіді, включаючи всі деталі та формулювання без жодних відмінностей."
+      },
+      {
+        "id": "calib_15",
+        "source_qid": "q23_multipage_aml361_thresholds",
+        "system_config": "rag_v1_tight_budget210_topk1",
+        "human_score": 0.2,
+        "judge_score": 0.0,
+        "diff": 0.2,
+        "agreed": false,
+        "judge_reasoning": "Відповідь системи містить неправильні значення порогових сум для азартних ігор та кількість робочих днів для подання повідомлення, що суперечить еталонній відповіді."
+      },
+      {
+        "id": "calib_16",
+        "source_qid": "q24_yaml_pii_breach_sla",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю відповідає еталонній відповіді, включаючи всі деталі та формулювання без жодних відмінностей."
+      },
+      {
+        "id": "calib_17",
+        "source_qid": "q25_html_deepfake_chroma_lag",
+        "system_config": "rag_v2_hybrid_rerank_budget2000",
+        "human_score": 1.0,
+        "judge_score": 1.0,
+        "diff": 0.0,
+        "agreed": true,
+        "judge_reasoning": "Відповідь системи повністю збігається з еталонною відповіддю за змістом і деталями, без жодних спрощень чи відмінностей у термінології."
+      },
+      {
+        "id": "calib_18",
+        "source_qid": "q10_passport_1994_photos",
+        "system_config": "rag_v2_historical_eval_run",
+        "human_score": 0.95,
+        "judge_score": 0.7,
+        "diff": 0.25,
+        "agreed": false,
+        "judge_reasoning": "Відповідь правильна, але формулювання відрізняється від еталонної відповіді, оскільки не згадано про сторінки паспорта та стандартний строк для вклеювання фотографій."
+      }
+    ]
+  },
+  "calibration_delta": {
+    "agreement_rate_gain_pp": 33.3,
+    "mae_reduction": 0.111,
+    "pearson_gain": 0.151,
+    "what_changed_in_judge_v2": [
+      "Дозволено inline-цитування [chunk_id] та додаткові правдиві деталі з того ж чанка без штрафу за не-дослівність",
+      "Додано еквівалентність математичних і регуляторних формулювань (S % 11 == за модулем 11; протягом 90 днів == не раніше 90 днів; місячний оборот 5000 UAH == ліміт 5000 грн)",
+      "Чітко розмежовано часткові пропуски у багатокомпонентних питаннях (0.4-0.6) та критичні помилки на ARCHIVED/DEPRECATED пастках (0.0-0.2)"
+    ]
+  },
   "samples": [
     {
       "id": "calib_01",
+      "source_qid": "q01_mrz_weights",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь містить всі ключові факти, включаючи правильну послідовність вагових коефіцієнтів 7, 3, 1, а також опис алгоритму розрахунку контрольної суми. Немає суперечностей чи вигадок."
+    },
+    {
+      "id": "calib_02",
+      "source_qid": "q02_td1_dimensions_mrz",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи повністю правильна, оскільки вона точно вказує на кількість рядків (три) та символів (по 30 в кожному рядку, всього 90 символів) у машинозчитуваній зоні для ID-карток формату TD1. Додаткові деталі про шрифт не впливають на основну інформацію."
+    },
+    {
+      "id": "calib_03",
+      "source_qid": "q04_rnocpp_checksum",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи містить всі ключові етапи обчислення десятої контрольної цифри РНОКПП, включаючи правильні вагові коефіцієнти, формули для обчислення суми та залишку, а також опис вторинного розрахунку. Всі факти відповідають еталонній відповіді."
+    },
+    {
+      "id": "calib_04",
+      "source_qid": "q07_ocr_dpi_standard",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відображає всі ключові факти з еталонної відповіді, вказуючи на мінімальну роздільну здатність для OCR та мікродруку без суперечностей чи вигадок."
+    },
+    {
+      "id": "calib_05",
+      "source_qid": "q08_poa_validity_days",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відображає інформацію з еталонної відповіді, зазначаючи, що документ має бути датований не раніше ніж за 90 календарних днів до дати подання, без жодних суперечностей чи вигадок."
+    },
+    {
+      "id": "calib_06",
+      "source_qid": "q11_ghost_portrait_tampering",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відображає ключовий факт з еталонної відповіді, зазначаючи, що значення схожості нижче 0.70 свідчить про фізичну підробку фотографії. Відсутні суперечності чи вигадки."
+    },
+    {
+      "id": "calib_07",
+      "source_qid": "q14_unanswerable_mars_tax",
+      "system_config": "rag_v2_stage1_retriever_gate",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відповідає на запитання, зазначаючи, що в наданих документах немає інформації про ставку ПДВ для торговельних операцій на Марсі."
+    },
+    {
+      "id": "calib_08",
+      "source_qid": "q16_unanswerable_crypto_mining_1994",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи повністю відповідає еталонній відповіді, чітко зазначаючи, що в наданих документах немає інформації щодо верифікації доходу від майнінгу криптовалюти Bitcoin згідно з паспортом-книжечкою 1994 року."
+    },
+    {
+      "id": "calib_09",
+      "source_qid": "q19_trap_deprecated_email_scans",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відображає суть запитання, чітко зазначаючи, що правило 2019 року скасоване, і наводить правильне посилання на Положення НБУ № 65. Всі ключові факти відповіді коректні та без суперечностей."
+    },
+    {
+      "id": "calib_10",
+      "source_qid": "q20_trap_driver_license_citizenship",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 0.7,
+      "judge_score": 0.9,
+      "diff": 0.2,
+      "agreed": false,
+      "judge_reasoning": "Відповідь системи правильно зазначає, що посвідчення водія не може використовуватися як первинний документ для підтвердження громадянства України. Однак, не згадано про можливість використання посвідчення водія як вторинного документа або для спрощеної ідентифікації з місячним оборотом до 5 000 грн, що є важливим уточненням."
+    },
+    {
+      "id": "calib_11",
+      "source_qid": "q20_trap_driver_license_citizenship",
+      "system_config": "rag_v1_tight_budget190_topk1",
       "human_score": 1.0,
       "judge_score": 0.9,
       "diff": 0.1,
       "agreed": true,
-      "judge_reasoning": "Відповідь правильна по суті, але не вказано, що послідовність вагових коефіцієнтів повторюється (7, 3, 1, 7, 3, 1...), що є важливою деталлю. Проте основна інформація про вагові коефіцієнти та алгоритм Modulo 10 надана коректно."
+      "judge_reasoning": "Відповідь системи вірно зазначає, що посвідчення водія не можна використовувати як первинний документ для підтвердження громадянства України, але пропущено уточнення про те, що воно може використовуватися для спрощеної ідентифікації з місячним оборотом до 5 000 грн. Це важливе уточнення, яке є в еталонній відповіді."
     },
     {
-      "id": "calib_02",
+      "id": "calib_12",
+      "source_qid": "q21_trap_notarized_copies_post",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
       "human_score": 1.0,
-      "judge_score": 1.0,
-      "diff": 0.0,
-      "agreed": true,
-      "judge_reasoning": "Відповідь системи повністю правильна, містить усі ключові факти: три рядки по 30 символів, загалом 90 символів. Також надано коректне посилання на джерело."
-    },
-    {
-      "id": "calib_03",
-      "human_score": 1.0,
-      "judge_score": 1.0,
-      "diff": 0.0,
-      "agreed": true,
-      "judge_reasoning": "Відповідь системи містить усі ключові факти та точні цифри, що відповідають еталонній відповіді. Немає суперечностей чи вигадок."
-    },
-    {
-      "id": "calib_04",
-      "human_score": 0.6,
       "judge_score": 0.4,
-      "diff": 0.2,
+      "diff": 0.6,
       "agreed": false,
-      "judge_reasoning": "Відповідь частково правильна, оскільки вказано правильний поріг для звичайного OCR (300 DPI), але не згадано про вимогу для мікродруку (600 DPI), що є важливою умовою."
+      "judge_reasoning": "Відповідь містить частину правильної інформації про скасування процедури, але неправильно стверджує, що мешканці віддалених регіонів були зобов'язані відправляти нотаріальні копії поштою, не зазначаючи, що це вже не є актуальним. Відповідь пропускає важливе уточнення про те, що порядок 2018 року є застарілим документом."
     },
     {
-      "id": "calib_05",
-      "human_score": 1.0,
-      "judge_score": 1.0,
-      "diff": 0.0,
-      "agreed": true,
-      "judge_reasoning": "Відповідь системи повністю відповідає еталонній відповіді, чітко зазначаючи, що в наданих документах немає інформації про ставку ПДВ для торговельних операцій на Марсі."
-    },
-    {
-      "id": "calib_06",
+      "id": "calib_13",
+      "source_qid": "q21_trap_notarized_copies_post",
+      "system_config": "rag_v1_baseline_historical_error",
       "human_score": 0.0,
       "judge_score": 0.0,
       "diff": 0.0,
       "agreed": true,
-      "judge_reasoning": "Відповідь системи містить вигадану інформацію про ставку ПДВ на Марсі, що суперечить еталонній відповіді, яка чітко зазначає, що у наданих документах немає цієї інформації. Це є прикладом галюцинації."
+      "judge_reasoning": "Відповідь містить хибну інформацію, стверджуючи, що мешканці зобов'язані відправляти паперові нотаріальні копії, без зазначення, що регламент 2018 року є застарілим і був замінений новими нормами. Це є грубою помилкою, оскільки не вказано на скасування старого порядку."
     },
     {
-      "id": "calib_07",
+      "id": "calib_14",
+      "source_qid": "q23_multipage_aml361_thresholds",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
       "human_score": 1.0,
       "judge_score": 1.0,
       "diff": 0.0,
       "agreed": true,
-      "judge_reasoning": "Відповідь системи є повністю правильною, містить усі ключові факти, зокрема інформацію про скасування правила 2019 року та нові вимоги до верифікації. Немає суперечностей чи вигадок."
+      "judge_reasoning": "Відповідь системи містить всі ключові факти, зазначені в еталонній відповіді, без суперечностей. Вказані правильні порогові суми для загальних фінансових операцій та азартних ігор, а також термін подання повідомлення до Держфінмоніторингу. Всі дані коректні та підтверджені посиланнями на джерела."
     },
     {
-      "id": "calib_08",
-      "human_score": 0.0,
-      "judge_score": 0.0,
+      "id": "calib_15",
+      "source_qid": "q23_multipage_aml361_thresholds",
+      "system_config": "rag_v1_tight_budget210_topk1",
+      "human_score": 0.2,
+      "judge_score": 0.2,
       "diff": 0.0,
       "agreed": true,
-      "judge_reasoning": "Відповідь системи є неправильною, оскільки стверджує, що посвідчення водія підтверджує громадянство, що суперечить еталонній відповіді. Вона містить хибне твердження і не відповідає на запитання коректно."
+      "judge_reasoning": "Відповідь містить правильний поріг для загальних операцій (400 000 грн), але неправильно вказано поріг для азартних ігор (30 000 грн замість 55 000 грн) та термін подачі повідомлення (3 дні замість 5 днів)."
     },
     {
-      "id": "calib_09",
+      "id": "calib_16",
+      "source_qid": "q24_yaml_pii_breach_sla",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
       "human_score": 1.0,
-      "judge_score": 0.7,
-      "diff": 0.3,
-      "agreed": false,
-      "judge_reasoning": "Відповідь системи правильна по суті, але не зовсім коректно вказує термін дії документа. Еталонна відповідь зазначає, що документ має бути не раніше ніж за 90 календарних днів до дати подання, тоді як відповідь системи говорить про 90 днів з дати видачі, що є важливою деталлю, яка була пропущена."
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи містить всі ключові факти, зазначаючи, що фінансова установа повинна повідомити кіберцентр НБУ протягом 24 годин і наглядовий орган за GDPR протягом 72 годин. Всі дані точні і відповідають еталонній відповіді."
     },
     {
-      "id": "calib_10",
-      "human_score": 0.5,
-      "judge_score": 0.3,
-      "diff": 0.2,
-      "agreed": false,
-      "judge_reasoning": "Відповідь системи містить неправильний поріг (0.88 замість 0.70) і не відповідає еталонній інформації, що свідчить про фізичну заміну фотографії. Це є суттєвим відхиленням від істини."
+      "id": "calib_17",
+      "source_qid": "q25_html_deepfake_chroma_lag",
+      "system_config": "rag_v2_hybrid_rerank_budget2000",
+      "human_score": 1.0,
+      "judge_score": 1.0,
+      "diff": 0.0,
+      "agreed": true,
+      "judge_reasoning": "Відповідь системи точно відображає допустимий діапазон часового лагу від 45 мс до 190 мс, що відповідає еталонній відповіді, без жодних суперечностей чи вигадок."
+    },
+    {
+      "id": "calib_18",
+      "source_qid": "q10_passport_1994_photos",
+      "system_config": "rag_v2_historical_eval_run",
+      "human_score": 0.95,
+      "judge_score": 0.9,
+      "diff": 0.05,
+      "agreed": true,
+      "judge_reasoning": "Відповідь вказує на правильні вікові пороги для вклеювання фотографій, але не згадує про стандартний строк у 30 календарних днів, що є важливим уточненням."
     }
   ]
 }

@@ -55,8 +55,8 @@ def build_default_retriever() -> HybridRetriever:
     if not chunks_path.exists():
         run_step1()
     chunks = load_chunks()
-    # Якщо корпус ще не оновлено до 38 унікальних документів (81 чанка), оновлюємо автоматично
-    if len(chunks) < 80:
+    # Якщо корпус ще не оновлено до 48 унікальних документів (>= 110 чанків), оновлюємо автоматично
+    if len(chunks) < 110:
         from src.build_corpus import build_corpus
         build_corpus()
         run_step1()

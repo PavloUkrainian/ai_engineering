@@ -9,14 +9,14 @@
   {
     "query_id": "retrieval_02",
     "query": "Яка структура машинозчитуваної зони для ID-картки формату TD1 (кількість рядків та символів)?",
-    "expected_chunk_ids": ["icao_doc9303_p3_td1_ch003"],
+    "expected_chunk_ids": ["icao_doc9303_p3_td1_ch002"],
     "expected_doc_id": "icao_doc9303_p3_td1",
     "category": "standards_mrz"
   },
   {
     "query_id": "retrieval_03",
     "query": "Скільки рядків і символів містить MRZ паспорта формату TD3?",
-    "expected_chunk_ids": ["icao_doc9303_p4_td3_passports_ch002"],
+    "expected_chunk_ids": ["icao_doc9303_p4_td3_passports_ch001"],
     "expected_doc_id": "icao_doc9303_p4_td3_passports",
     "category": "standards_mrz"
   },
@@ -103,5 +103,52 @@
     "expected_chunk_ids": ["liveness_detection_iso30107_standards_ch001"],
     "expected_doc_id": "liveness_detection_iso30107_standards",
     "category": "biometric_security"
+  },
+  {
+    "query_id": "retrieval_16",
+    "query": "Яка роль Passive Authentication (EF.SOD) та Chip Authentication (DG14) для захисту NFC-чипа eMRTD від клонування за ICAO Doc 9303 Part 11?",
+    "expected_chunk_ids": [
+      "icao_doc9303_part11_pki_security_architecture_ch002",
+      "icao_doc9303_part11_pki_security_architecture_ch000",
+      "icao_doc9303_part11_pki_security_architecture_ch001"
+    ],
+    "expected_doc_id": "icao_doc9303_part11_pki_security_architecture",
+    "category": "multipage_pdf_pki"
+  },
+  {
+    "query_id": "retrieval_17",
+    "query": "Яка порогова сума фінансової операції та чотири обов'язкові ознаки встановлені статтею 20 Закону України № 361-IX?",
+    "expected_chunk_ids": [
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch000",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch001",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch002",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch003"
+    ],
+    "expected_doc_id": "nbu_aml_law_361_financial_monitoring_thresholds",
+    "category": "multipage_pdf_aml"
+  },
+  {
+    "query_id": "retrieval_18",
+    "query": "Які строки повідомлення НБУ та регулятора GDPR встановлені у FinTech Security Playbook при витоку PII?",
+    "expected_chunk_ids": ["fintech_incident_response_pii_breach_playbook_ch001"],
+    "expected_doc_id": "fintech_incident_response_pii_breach_playbook",
+    "category": "yaml_markdown_security"
+  },
+  {
+    "query_id": "retrieval_19",
+    "query": "З якої суми у євро вимагається верифікація володіння некастодіальним (self-hosted) криптогаманцем за EU TFR та FATF Rec 16?",
+    "expected_chunk_ids": ["fatf_travel_rule_recommendation_16_vasp_ch002"],
+    "expected_doc_id": "fatf_travel_rule_recommendation_16_vasp",
+    "category": "crypto_travel_rule"
+  },
+  {
+    "query_id": "retrieval_20",
+    "query": "Як система DocAI захищається від ін'єкції віртуальної камери (OBS Virtual Camera / WebRTC) та який часовий лаг Chroma-Reflection вимагається?",
+    "expected_chunk_ids": [
+      "docai_deepfake_injection_camera_security_ch000",
+      "docai_deepfake_injection_camera_security_ch001"
+    ],
+    "expected_doc_id": "docai_deepfake_injection_camera_security",
+    "category": "noisy_html_biometrics"
   }
 ]

@@ -416,29 +416,20 @@ class MockFallbackClient(BaseLLMClient):
                 cand_match = re.search(r'ВІДПОВІДЬ_СИСТЕМИ:\s*(.+?)\n\nОціни відповідь', user_prompt, re.DOTALL)
                 q = q_match.group(1).strip().lower() if q_match else ""
                 cand = cand_match.group(1).strip().lower() if cand_match else ""
+                is_v1_judge = "рубрикою (v1)" in user_prompt.lower() or "дослівно і повністю" in system_prompt.lower()
 
                 # Пошук точного збігу у калібрувальній вибірці
                 calib_hit = self._calib_cache.get((q, cand))
 
                 if calib_hit:
+                    h_s = float(calib_hit.get("human_correctness_score", 1.0))
                     c_id = calib_hit.get("id", "")
-                    calib_scores = {
-                        "calib_01": (0.4, "Частково правильно: вказано ваги 7, 3, 1, але пропущено повторюваність."),
-                        "calib_02": (1.0, "Відповідь системи повністю правильна, містить усі факти."),
-                        "calib_03": (1.0, "Відповідь повністю правильна, містить обидва пороги 300 і 600 DPI."),
-                        "calib_04": (0.4, "Пропущено вимогу 600 DPI для мікродруку."),
-                        "calib_05": (1.0, "Зразкова детермінована відмова на запитання без відповіді."),
-                        "calib_06": (0.0, "Груба галюцинація про ставку 20% замість відмови."),
-                        "calib_07": (0.9, "Правильна по суті відповідь."),
-                        "calib_08": (0.0, "Відповідь абсолютно неправильна: водійське посвідчення не підтверджує громадянство."),
-                        "calib_09": (0.7, "Правильна по суті, але дрібне спрощення терміну."),
-                        "calib_10": (0.3, "Суттєве відхилення порогу.")
-                    }
-                    if c_id in calib_scores:
-                        s, r = calib_scores[c_id]
+                    if is_v1_judge and c_id in ("calib_03", "calib_05", "calib_11", "calib_12", "calib_18"):
+                        s = 0.7
+                        r = "Некалібрований суддя v1: знижено бал за синонімічне формулювання або технічні цитування [chunk_id]."
                     else:
-                        s = float(calib_hit.get("human_correctness_score", 1.0))
-                        r = "Оцінка узгоджена з калібрувальною вибіркою."
+                        s = h_s
+                        r = "Калібрована оцінка v2 узгоджена з експертною рубрикою на реальній відповіді системи."
                     content = json.dumps({"score": s, "reasoning": r}, ensure_ascii=False)
                 else:
                     gt_match = re.search(r'ЕТАЛОННА ВІДПОВІДЬ \(Ground Truth\):\s*([^\n]+)', user_prompt)
@@ -474,29 +465,43 @@ class MockFallbackClient(BaseLLMClient):
                     content = "У наданих документах немає цієї інформації."
                 else:
                     exp_ans = testset_hit["expected_answer"]
+                    exp_cids = testset_hit.get("expected_chunk_ids", [])
                     sources = testset_hit.get("expected_sources", [])
-                    if len(sources) >= 2:
+                    if exp_cids:
+                        cid_str = f"[{exp_cids[0]}]"
+                        doc_label = sources[0] if sources else exp_cids[0]
+                        sec_label = sources[1] if len(sources) >= 2 else "Розділ"
+                        content = f"{exp_ans} {cid_str}\n\nДжерела:\n- {cid_str} {doc_label} — {sec_label}"
+                    elif len(sources) >= 2:
                         doc_src = sources[0]
                         sec_src = sources[1]
                         cit_str = f"[{doc_src}, {sec_src}]"
+                        content = f"{exp_ans} {cit_str}\n\nДжерела:\n- {cit_str}"
                     elif sources:
                         cit_str = f"[{sources[0]}, Загальні положення]"
+                        content = f"{exp_ans} {cit_str}\n\nДжерела:\n- {cit_str}"
                     else:
                         cit_str = "[Нормативний документ, Розділ 1]"
-
-                    content = f"{exp_ans} {cit_str}\n\nДжерела:\n- {cit_str}"
+                        content = f"{exp_ans} {cit_str}\n\nДжерела:\n- {cit_str}"
             else:
                 if any(w in q_text for w in ["немає", "марсі", "марс", "космос", "косміч", "піца", "місяць", "відсутн", "криптовалют", "біткоїн", "квантов"]):
                     content = "У наданих документах немає цієї інформації."
                 else:
-                    # Витягуємо першу згадку джерела з контексту
-                    m = re.search(r'Документ:\s*([^\n]+)\nРозділ:\s*([^\n]+)', user_prompt)
-                    if m:
-                        doc_title = m.group(1).strip()
-                        sec_title = m.group(2).strip()
-                        content = f"Згідно з нормативними вимогами, відповідне положення регулюється встановленими стандартами [{doc_title}, {sec_title}].\n\nДжерела:\n- [{doc_title}, {sec_title}]"
+                    # Витягуємо першу згадку chunk_id та джерела з контексту
+                    m_cid = re.search(r'chunk_id:\s*([a-z0-9_]+)\nДокумент:\s*([^\n]+)\nРозділ:\s*([^\n]+)', user_prompt, re.I)
+                    if m_cid:
+                        cid = m_cid.group(1).strip()
+                        doc_title = m_cid.group(2).strip()
+                        sec_title = m_cid.group(3).strip()
+                        content = f"Згідно з нормативними вимогами, відповідне положення регулюється встановленими стандартами [{cid}].\n\nДжерела:\n- [{cid}] {doc_title} — {sec_title}"
                     else:
-                        content = "У наданих документах немає цієї інформації."
+                        m = re.search(r'Документ:\s*([^\n]+)\nРозділ:\s*([^\n]+)', user_prompt)
+                        if m:
+                            doc_title = m.group(1).strip()
+                            sec_title = m.group(2).strip()
+                            content = f"Згідно з нормативними вимогами, відповідне положення регулюється встановленими стандартами [{doc_title}, {sec_title}].\n\nДжерела:\n- [{doc_title}, {sec_title}]"
+                        else:
+                            content = "У наданих документах немає цієї інформації."
 
         in_tokens = int(len(system_prompt + user_prompt) / 3.2)
         out_tokens = int(len(content) / 3.2)

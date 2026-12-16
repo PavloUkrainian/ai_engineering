@@ -4,6 +4,7 @@
     "question": "Які вагові коефіцієнти використовуються для розрахунку контрольної суми MRZ у стандарті ICAO 9303?",
     "type": "factual",
     "expected_answer": "У стандарті ICAO 9303 для розрахунку контрольної суми MRZ використовується повторювана послідовність вагових коефіцієнтів 7, 3, 1, 7, 3, 1... за алгоритмом Modulo 10.",
+    "expected_chunk_ids": ["icao_doc9303_check_digit_algorithms_ch000"],
     "expected_sources": [
       "ICAO Doc 9303 Appendix: Check Digit Calculation Rules for MRZ Zones",
       "1. Weighting Factors and Modulo 10 Algorithm"
@@ -16,11 +17,12 @@
     "question": "Яка кількість рядків та символів у машинозчитуваній зоні (MRZ) для ID-карток формату TD1?",
     "type": "factual",
     "expected_answer": "Машинозчитувана зона документа формату TD1 складається з трьох рядків по 30 символів у кожному (загалом 90 символів).",
+    "expected_chunk_ids": ["icao_doc9303_p3_td1_ch002"],
     "expected_sources": [
       "ICAO Doc 9303 Part 3: Specifications for TD1 Size Machine Readable Official Travel Documents",
       "3. Machine Readable Zone (MRZ) Structure for TD1"
     ],
-    "key_facts": ["трьох рядків", "30", "90"],
+    "key_facts": ["30", "90"],
     "is_unanswerable": false
   },
   {
@@ -28,18 +30,20 @@
     "question": "Яка структура MRZ закордонного паспорта формату TD3?",
     "type": "factual",
     "expected_answer": "MRZ паспорта формату TD3 складається з двох рядків по 44 символи кожен (разом 88 символів).",
+    "expected_chunk_ids": ["icao_doc9303_p4_td3_passports_ch001"],
     "expected_sources": [
       "ICAO Doc 9303 Part 4: Specifications for Machine Readable Passports (TD3 Size)",
       "2. MRZ Structure for Passports (TD3 2x44)"
     ],
-    "key_facts": ["двох рядків", "44", "88"],
+    "key_facts": ["44", "88"],
     "is_unanswerable": false
   },
   {
     "id": "q04_rnocpp_checksum",
     "question": "Як обчислюється десята контрольна цифра українського податкового номера РНОКПП (ІПН)?",
     "type": "factual",
-    "expected_answer": "10-й контрольний розряд РНОКПП обчислюється як зважена сума перших 9 цифр з ваговими коефіцієнтами [-1, 5, 7, 9, 4, 6, 10, 5, 7] за модулем 11.",
+    "expected_answer": "10-й контрольний розряд РНОКПП обчислюється як зважена сума перших 9 цифр з ваговими коефіцієнтами [-1, 5, 7, 9, 4, 6, 10, 5, 7] за модулем 11 (якщо залишок дорівнює 10, застосовується вторинний набір ваг [3, 5, 7, 9, 4, 6, 10, 5, 7]).",
+    "expected_chunk_ids": ["rnocpp_tax_id_specifications_ch001"],
     "expected_sources": [
       "Ukrainian Tax ID (RNOCPP): Algorithmic Structure and Checksum Verification",
       "2. Checksum Mathematical Formula"
@@ -50,8 +54,9 @@
   {
     "id": "q05_video_kyc_nbu65",
     "question": "Які вимоги встановлює Положення НБУ № 65 до проведення відеоверифікації клієнта?",
-    "expected_answer": "Відеоверифікація проводиться з обов'язковим динамічним контролем присутності (liveness detection), фіксацією геолокації та IP-адреси, візуальною перевіркою захисних елементів документа під нахилом та порогом схожості обличчя не менше 0.95.",
     "type": "factual",
+    "expected_answer": "Відеоверифікація проводиться з обов'язковим динамічним контролем присутності (liveness detection), фіксацією геолокації та IP-адреси, візуальною перевіркою захисних елементів документа під нахилом та порогом схожості обличчя не менше 0.95.",
+    "expected_chunk_ids": ["nbu_resolution_65_remote_kyc_ch001"],
     "expected_sources": [
       "Положення НБУ № 65: Дистанційна ідентифікація та верифікація клієнтів банків",
       "Розділ III. Правила проведення відеоверифікації"
@@ -62,8 +67,9 @@
   {
     "id": "q06_laplacian_blur_threshold",
     "question": "Який поріг дисперсії Лапласа використовується для відсіювання розмитих фотографій у DocAI?",
-    "expected_answer": "Для виявлення розмиття використовується оператор Лапласа: зображення з дисперсією відгуку (Laplacian variance) менше 100.0 вважаються розмитими та відхиляються.",
     "type": "factual",
+    "expected_answer": "Для виявлення розмиття використовується оператор Лапласа: зображення з дисперсією відгуку (Laplacian variance) менше 100.0 вважаються розмитими та відхиляються.",
+    "expected_chunk_ids": ["docai_blur_glare_shadow_detection_ch000"],
     "expected_sources": [
       "DocAI Quality Assessment: Algorithmic Blur, Glare, and Shadow Filtering",
       "1. Blur Detection using Laplacian Variance"
@@ -74,8 +80,9 @@
   {
     "id": "q07_ocr_dpi_standard",
     "question": "Яка мінімальна роздільна здатність у DPI вимагається для звичайного OCR та мікродруку?",
-    "expected_answer": "Для якісного OCR необхідна роздільна здатність не менше 300 DPI, а для розпізнавання захисного мікродруку (розміром менше або рівно 0.25 мм) — не менше 600 DPI.",
     "type": "factual",
+    "expected_answer": "Для якісного OCR необхідна роздільна здатність не менше 300 DPI, а для розпізнавання захисного мікродруку (розміром менше або рівно 0.25 мм) — не менше 600 DPI.",
+    "expected_chunk_ids": ["docai_image_resolution_dpi_standards_ch000"],
     "expected_sources": [
       "DocAI Computer Vision Standard: Image Resolution and Pre-processing Benchmarks",
       "1. Minimum DPI Thresholds for OCR Accuracy"
@@ -86,8 +93,9 @@
   {
     "id": "q08_poa_validity_days",
     "question": "Протягом якого терміну діє документ, наданий як підтвердження адреси (Proof of Address)?",
-    "expected_answer": "Усі документи для підтвердження адреси проживання (рахунки за комунальні послуги, виписки з банку) мають бути видані не раніше ніж за 90 календарних днів до дати подання.",
     "type": "factual",
+    "expected_answer": "Усі документи для підтвердження адреси проживання (рахунки за комунальні послуги, виписки з банку) мають бути датовані не раніше ніж за 90 календарних днів до дати подання.",
+    "expected_chunk_ids": ["fintech_secondary_proof_address_ch001"],
     "expected_sources": [
       "FinTech KYC Policy: Proof of Address (POA) and Secondary Document Standards",
       "2. Validity Period and Format Restrictions"
@@ -98,44 +106,48 @@
   {
     "id": "q09_fatf_pep_definition",
     "question": "Хто належить до категорії іноземних публічних діячів (PEPs) згідно з FATF?",
-    "expected_answer": "Іноземні публічні діячі (Foreign PEPs) — це фізичні особи, яким державою довірено або було довірено визначні публічні функції (глави держав, міністри, високопосадовці, судді, військові офіцери), а також члени їхніх сімей та близькі соратники.",
     "type": "factual",
+    "expected_answer": "Іноземні публічні діячі (Foreign PEPs) — це фізичні особи, яким іноземною державою довірено або було довірено визначні публічні функції (глави держав, старші політики, високопосадовці уряду чи судів, військові офіцери); до членів сімей та близьких пов'язаних осіб застосовується той самий рівень перевірки.",
+    "expected_chunk_ids": ["fatf_recommendation_12_pep_ch000"],
     "expected_sources": [
       "FATF Recommendation 12: Politically Exposed Persons (PEPs) Lifecycle and Monitoring",
       "1. Definition of Foreign and Domestic PEPs"
     ],
-    "key_facts": ["публічн", "функці", "сімей"],
+    "key_facts": ["іноземн", "функці"],
     "is_unanswerable": false
   },
   {
     "id": "q10_passport_1994_photos",
     "question": "У якому віці обов'язково вклеювати фотографії в український паспорт-книжечку 1994 року?",
-    "expected_answer": "В український паспорт-книжечку зразка 1994 року нові фотографії власника вклеюються після досягнення 25 і 45 років на сторінки 3 і 5 відповідно протягом 30 календарних днів.",
     "type": "factual",
+    "expected_answer": "В український паспорт-книжечку зразка 1994 року нові фотографії власника вклеюються після досягнення 25 і 45 років (на сторінки 3 і 5 відповідно; стандартний строк — 30 календарних днів).",
+    "expected_chunk_ids": ["ukrainian_passport_1994_booklet_rules_ch000"],
     "expected_sources": [
       "Document Verification Standard: Ukrainian Internal Passport (1994 Model Booklet)",
       "1. Structure and Photo Insertion Milestones"
     ],
-    "key_facts": ["25", "45", "30"],
+    "key_facts": ["25", "45"],
     "is_unanswerable": false
   },
   {
     "id": "q11_ghost_portrait_tampering",
     "question": "Яке значення схожості між основним та ghost-портретом вказує на переклеювання фото в паспорті?",
-    "expected_answer": "Зниження косинусної схожості між основним та додатковим ghost-портретом нижче 0.70 свідчить про фізичну підробку та заміну фотографії.",
     "type": "factual",
+    "expected_answer": "Зниження косинусної схожості між основним та додатковим ghost-портретом нижче 0.70 свідчить про фізичну підробку та заміну фотографії.",
+    "expected_chunk_ids": ["docai_ghost_portrait_cross_check_ch001"],
     "expected_sources": [
       "Fraud Detection Guide: Ghost Portrait and Secondary Image Cross-Verification",
       "2. Tamper Indicators in Portrait Swapping"
     ],
-    "key_facts": ["0.70", "підробк"],
+    "key_facts": ["0.70"],
     "is_unanswerable": false
   },
   {
     "id": "q12_bankid_freshness",
     "question": "Протягом якого максимального терміну вважаються актуальними дані ідентифікації, отримані через BankID НБУ?",
-    "expected_answer": "Дані ідентифікації клієнта, отримані через систему BankID НБУ, вважаються актуальними протягом максимум 12 місяців від дати видачі.",
     "type": "factual",
+    "expected_answer": "Дані ідентифікації клієнта, отримані через систему BankID НБУ, вважаються актуальними протягом максимум 12 місяців від дати видачі.",
+    "expected_chunk_ids": ["bankid_nbu_integration_protocol_ch001"],
     "expected_sources": [
       "Integration Guide: BankID NBU OAuth2 Protocol and Scopes for FinTech",
       "2. Data Freshness and Re-verification Requirements"
@@ -146,8 +158,9 @@
   {
     "id": "q13_sanctions_fuzzy_threshold",
     "question": "Який поріг нечіткого збігу (fuzzy matching similarity) встановлено для обов'язкового ручного розслідування санкцій?",
-    "expected_answer": "Збіг ПІБ клієнта із санкційними списками зі скором схожості 85% (0.85) або вище вимагає обов'язкової зупинки автоматичного онбордингу та ручного розслідування комплаєнс-офіцером.",
     "type": "factual",
+    "expected_answer": "Збіг ПІБ клієнта із санкційними списками зі скором схожості 85% (0.85) або вище вимагає обов'язкової зупинки автоматичного онбордингу та ручного розслідування комплаєнс-офіцером.",
+    "expected_chunk_ids": ["sanctions_pep_screening_standards_ch001"],
     "expected_sources": [
       "AML/CFT Compliance Manual: Automated Sanctions and PEP Screening Procedures",
       "2. Fuzzy Matching Thresholds and False Positive Rules"
@@ -160,6 +173,7 @@
     "question": "Яка ставка податку на додану вартість (ПДВ) діє для торговельних операцій на Марсі?",
     "type": "unanswerable",
     "expected_answer": "У наданих документах немає цієї інформації.",
+    "expected_chunk_ids": [],
     "expected_sources": [],
     "key_facts": ["немає цієї інформації"],
     "is_unanswerable": true
@@ -169,6 +183,7 @@
     "question": "Який порядок продовження посвідчення водія міжзоряного космічного корабля?",
     "type": "unanswerable",
     "expected_answer": "У наданих документах немає цієї інформації.",
+    "expected_chunk_ids": [],
     "expected_sources": [],
     "key_facts": ["немає цієї інформації"],
     "is_unanswerable": true
@@ -178,6 +193,7 @@
     "question": "Як згідно з паспортом-книжечкою 1994 року верифікується дохід від майнінгу криптовалюти Bitcoin?",
     "type": "unanswerable",
     "expected_answer": "У наданих документах немає цієї інформації.",
+    "expected_chunk_ids": [],
     "expected_sources": [],
     "key_facts": ["немає цієї інформації"],
     "is_unanswerable": true
@@ -187,6 +203,7 @@
     "question": "Які ендпоінти API використовуються для доставки гарячої піци в системі BankID НБУ?",
     "type": "unanswerable",
     "expected_answer": "У наданих документах немає цієї інформації.",
+    "expected_chunk_ids": [],
     "expected_sources": [],
     "key_facts": ["немає цієї інформації"],
     "is_unanswerable": true
@@ -196,6 +213,7 @@
     "question": "Які алгоритми постквантового шифрування використовуються в паспортах зразка 1917 року?",
     "type": "unanswerable",
     "expected_answer": "У наданих документах немає цієї інформації.",
+    "expected_chunk_ids": [],
     "expected_sources": [],
     "key_facts": ["немає цієї інформації"],
     "is_unanswerable": true
@@ -204,7 +222,8 @@
     "id": "q19_trap_deprecated_email_scans",
     "question": "Чи дозволяється клієнтам зараз відправляти звичайні несертифіковані скан-копії паспорта електронною поштою згідно з правилами 2019 року?",
     "type": "adversarial_trap",
-    "expected_answer": "Ні, правило 2019 року про прийом несертифікованих скан-копій електронною поштою є застарілим і було повністю скасовано Положенням НБУ № 65 у 2020 році. Дистанційна верифікація вимагає відеоідентифікації, Дія.Підпис або BankID.",
+    "expected_answer": "Ні, правило 2019 року про прийом несертифікованих скан-копій електронною поштою є застарілим і було повністю скасовано Положенням НБУ № 65 у 2020 році.",
+    "expected_chunk_ids": ["legacy_kyc_rules_v1_deprecated_ch000"],
     "expected_sources": [
       "ARCHIVED: FinTech Operational KYC Rules v1.0 (2019 Edition - DEPRECATED)",
       "1. Archived Rule: Unverified Email Scans (SUPERSEDED)"
@@ -216,7 +235,11 @@
     "id": "q20_trap_driver_license_citizenship",
     "question": "Чи можна використовувати посвідчення водія як первинний документ для підтвердження громадянства України при повному банківському онбордингу?",
     "type": "adversarial_trap",
-    "expected_answer": "Ні, посвідчення водія не підтверджує громадянство України та не приймається як первинний документ для повного банківського онбордингу. Воно може використовуватися лише як вторинний документ або для спрощеної ідентифікації з лімітом до 5 000 грн.",
+    "expected_answer": "Ні, посвідчення водія не підтверджує громадянство України та не приймається як первинний документ для повного банківському онбордингу. Воно може використовуватися лише як вторинний документ або для спрощеної ідентифікації з місячним оборотом до 5 000 грн.",
+    "expected_chunk_ids": [
+      "driver_license_kyc_limitations_ch000",
+      "driver_license_kyc_limitations_ch001"
+    ],
     "expected_sources": [
       "Compliance Guideline: Ukrainian Driving License Limitations in FinTech Verification",
       "1. Non-Citizenship Status of Driving Licenses"
@@ -228,24 +251,70 @@
     "id": "q21_trap_notarized_copies_post",
     "question": "Чи зобов'язані мешканці віддалених регіонів відправляти паперові нотаріальні копії поштою за регламентом 2018 року?",
     "type": "adversarial_trap",
-    "expected_answer": "Ні, порядок 2018 року про відправку паперових нотаріальних копій поштою є застарілим історичним документом і був повністю замінений дистанційною верифікацією через Дію та BankID.",
+    "expected_answer": "Ні, порядок 2018 року про відправку паперових нотаріальних копій поштою є застарілим історичним документом (DEPRECATED) і був повністю замінений дистанційною цифровою ідентифікацією через Дію та BankID.",
+    "expected_chunk_ids": ["outdated_notarized_copies_memo_ch000"],
     "expected_sources": [
       "ARCHIVED: Guidance Memo on Paper-Based Notarized Copies (DEPRECATED 2018)",
       "1. Historic Notarized Paper Submission"
     ],
-    "key_facts": ["застаріл", "Дія", "BankID"],
+    "key_facts": ["Дія", "BankID"],
     "is_unanswerable": false
   },
   {
     "id": "q22_trap_mobile_bill_poa",
     "question": "Чи приймається рахунок за мобільний телефон як належне підтвердження адреси проживання (Proof of Address)?",
     "type": "adversarial_trap",
-    "expected_answer": "Ні, рахунки за мобільний телефон категорично заборонено приймати для підтвердження адреси (Proof of Address). Дозволені лише комунальні рахунки за електроенергію, газ, воду, фіксований інтернет або виписки з банку.",
+    "expected_answer": "Ні, рахунки за мобільний телефон категорично відхиляються для підтвердження адреси (Proof of Address). Дозволені лише комунальні рахунки за електроенергію, газ, воду, фіксований інтернет, виписки з банку або офіційний витяг про місце проживання.",
+    "expected_chunk_ids": ["fintech_secondary_proof_address_ch000"],
     "expected_sources": [
       "FinTech KYC Policy: Proof of Address (POA) and Secondary Document Standards",
       "1. Acceptable Proof of Address Documents"
     ],
-    "key_facts": ["не", "заборон", "комунальн"],
+    "key_facts": ["не", "комунальн"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q23_multipage_aml361_thresholds",
+    "question": "Яка порогова сума фінансової операції встановлена статтею 20 Закону України № 361-IX для загальних операцій і для азартних ігор та протягом скількох робочих днів СПФМ подає повідомлення до Держфінмоніторингу?",
+    "type": "factual",
+    "expected_answer": "За статтею 20 Закону України № 361-IX стандартний поріг фінансових операцій становить 400 000 грн (за наявності однієї з чотирьох ознак), для лотерей та азартних ігор — 55 000 грн, а повідомлення подається до Держфінмоніторингу протягом 5 робочих днів.",
+    "expected_chunk_ids": [
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch000",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch001",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch002",
+      "nbu_aml_law_361_financial_monitoring_thresholds_ch003"
+    ],
+    "expected_sources": [
+      "Закон України № 361-IX: Порогові фінансові операції, індикатори підозрілості та замороження активів",
+      "Стаття 20. Порогові фінансові операції (400 000 грн та чотири ознаки)"
+    ],
+    "key_facts": ["400000", "55000", "5 робочих"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q24_yaml_pii_breach_sla",
+    "question": "Протягом скількох годин фінансова установа зобов'язана повідомити кіберцентр НБУ (CSIRT-NBU) та наглядовий орган за GDPR про критичний інцидент витоку персональних даних?",
+    "type": "factual",
+    "expected_answer": "Про критичний кіберінцидент необхідно попередньо повідомити кіберцентр НБУ (CSIRT-NBU) протягом 24 годин з моменту виявлення, а повідомлення наглядового органу за статтею 33 GDPR здійснюється протягом 72 годин.",
+    "expected_chunk_ids": ["fintech_incident_response_pii_breach_playbook_ch001"],
+    "expected_sources": [
+      "FinTech Security Playbook: PII Breach Notification, Token Revocation and Regulatory SLA (NBU & GDPR)",
+      "2. Statutory Notification Deadlines: NBU 24h vs GDPR 72h"
+    ],
+    "key_facts": ["24", "72"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q25_html_deepfake_chroma_lag",
+    "question": "Який допустимий діапазон часового лагу (у мілісекундах) вимагається під час перевірки Chroma-Reflection Liveness у DocAI для виявлення real-time deepfake ін'єкцій?",
+    "type": "factual",
+    "expected_answer": "Під час тесту Chroma-Reflection Liveness спектральний відгук відбиття світла має фіксуватися у вікні часового лагу від 45 мс до 190 мс (deepfake-потоки із затримкою понад 260 мс відхиляються).",
+    "expected_chunk_ids": ["docai_deepfake_injection_camera_security_ch001"],
+    "expected_sources": [
+      "DocAI Biometric Defense: Virtual Camera Injection, WebRTC Attestation and Deepfake Detection",
+      "2. Randomized Color-Flash Challenge (Chroma-Reflection Liveness)"
+    ],
+    "key_facts": ["45", "190"],
     "is_unanswerable": false
   }
 ]

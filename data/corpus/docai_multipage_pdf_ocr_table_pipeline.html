@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>DocAI Engineering Specification: Multi-Page PDF Parsing, Layout De-skewing and Table Extraction | FinTech Compliance Portal</title>
+    <meta name="doc-type" content="technical_guide">
+    <meta name="version-date" content="2024-04-09">
+</head>
+<body>
+    <!-- Portal Cookie Consent & Navigation Noise (must be stripped by HTMLParser) -->
+    <div id="cookie-consent-banner" class="cookie-banner" role="banner">
+        We use functional and analytics cookies on the FinTech Compliance Portal. Accept All | Reject Non-Essential.
+    </div>
+    <nav class="top-nav" role="navigation">
+        <a href="/home">Portal Home</a> &raquo; <a href="/standards">DocAI Standards</a> &raquo; <span>Active Specification</span>
+    </nav>
+    <div class="breadcrumb">Home / Regulatory &amp; Engineering Wiki / v2024</div>
+    <aside class="sidebar-toc" role="complementary">
+        <h4>Related Portal Links</h4>
+        <ul><li>Download PDF Mirror</li><li>Subscribe to Regulatory Alerts</li><li>Contact MLRO Desk</li></ul>
+    </aside>
+    <script>window.__PORTAL_TELEMETRY__ = {trackPageView: true, build: "2024.11"};</script>
+    <style>.cookie-banner { display:block; background:#111; }</style>
+    <header>
+        <h1>DocAI Engineering Specification: Multi-Page PDF Parsing, Layout De-skewing and Table Extraction</h1>
+        <div class="metadata">
+            <span class="type">Type: technical_guide</span>
+            <span class="date">Date: 2024-04-09</span>
+        </div>
+    </header>
+    <main>
+        
+        <section>
+            <h2>1. Native PDF Vector Text vs Scanned Raster Detection</h2>
+            <p>Corporate KYB and Enhanced Due Diligence (EDD) submissions — such as multi-page tax returns, articles of incorporation, and notarized registry extracts — arrive as hybrid PDF containers mixing born-digital text streams with scanned stamp pages. The DocAI ingestion router classifies each page independently before invoking expensive GPU OCR.</p>
+            <p>A PDF page is routed to fast native stream extraction (`pypdf` / `pdfium`) only if extracted character density exceeds 120 printable characters per page, embedded font glyph coverage is &gt;= 98% without `.notdef` / `\ufffd` replacement boxes, and raster image coverage occupies &lt; 40% of page area. Otherwise, the page is rasterized at 300 DPI (or 400 DPI for dense tabular tax declarations) and routed through the Vision-OCR layout pipeline.</p>
+            <table><thead><tr><th>Document Class</th><th>Target Raster DPI</th><th>Layout Engine</th><th>p95 Page SLA</th></tr></thead><tbody><tr><td>Born-Digital Bank Statement</td><td>Native Stream (0 DPI)</td><td>Direct PDF AST + Table Grid</td><td>35 ms / page</td></tr><tr><td>Scanned Tax Declaration (EDD)</td><td>400 DPI RGB</td><td>De-skew + Cell-Transformer OCR</td><td>680 ms / page</td></tr><tr><td>Multi-Page Corporate Charter</td><td>300 DPI RGB</td><td>2-Column Reading-Order + Stamp Det.</td><td>520 ms / page</td></tr></tbody></table>
+        </section>
+        <section>
+            <h2>2. Two-Column Reading Order and Running Header Suppression</h2>
+            <p>Bilingual Ukrainian-English contracts and legal gazettes frequently employ two-column layouts accompanied by repeating page headers, watermarks, and page footers (&#x27;Page X of Y&#x27;). Naive top-to-bottom Y-coordinate sorting merges left-column and right-column sentences into unreadable gibberish.</p>
+            <p>DocAI applies XY-Cut recursive projection splitting to isolate column bounding boxes prior to line ordering, and computes cross-page edge n-gram frequency across the top 8% and bottom 8% vertical margins. Any header or footer string repeating across &gt;= 2 pages (modulo page digits) is stripped before section segmentation so chunks never split mid-sentence across a page break.</p>
+        </section>
+        <section>
+            <h2>3. Cross-Page Financial Table Reconstruction and Checksum Audit</h2>
+            <p>Bank account statements and UBO ownership schedules often span 3 to 15 pages where column headers appear only on page 1. The table stitcher matches column X-axis anchor boundaries (tolerance +/- 4 pixels) across consecutive pages, re-attaches the canonical `&lt;thead&gt;` schema to continuation rows, and validates arithmetic row-sum invariants (`opening_balance + credits - debits == closing_balance`) to catch OCR digit substitutions or PDF tampering.</p>
+        </section>
+    </main>
+    <footer role="contentinfo">
+        Copyright 2024 FinTech Compliance Portal. Uncontrolled web mirror — verify against master Gazette.
+    </footer>
+</body>
+</html>

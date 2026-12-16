@@ -8,9 +8,32 @@ import html
 import os
 from pathlib import Path
 from reportlab.lib.pagesizes import letter
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, PageBreak
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+
+
+def _resolve_pdf_unicode_font() -> str:
+    """Реєструє системний TTF-шрифт із підтримкою кирилиці (macOS / Linux CI) для коректного відображення українських PDF."""
+    if "CorpusUnicode" in pdfmetrics.getRegisteredFontNames():
+        return "CorpusUnicode"
+    candidates = [
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ]
+    for fp in candidates:
+        if os.path.exists(fp):
+            try:
+                pdfmetrics.registerFont(TTFont("CorpusUnicode", fp))
+                return "CorpusUnicode"
+            except Exception:
+                continue
+    return "Helvetica"
 
 CORPUS_DIR = Path("data/corpus")
 
@@ -667,18 +690,433 @@ DOCUMENTS_DATA = [
                 "text": "На виконання гармонізованих вимог фінансового моніторингу та стандарту Travel Rule / EU MiCA, обов'язкова посилена належна перевірка (Enhanced Due Diligence, EDD) із документальним підтвердженням джерела походження коштів для операцій з віртуальними активами (криптоактивами) застосовується починаючи з суми 30 000 грн (разова операція або сукупний місячний оборот). Планова повторна відеоверифікація таких клієнтів проводиться кожні 12 місяців."
             }
         ]
+    },
+
+    # --- 6. РОЗГОРНУТІ БАГАТОСТОРІНКОВІ ДОКУМЕНТИ З EDGE-КЕЙСАМИ ДЛЯ ПАРСЕРІВ, ДЕДУПЛІКАЦІЇ ТА ЧАНКІНГУ ---
+    {
+        "filename": "icao_doc9303_part11_pki_security_architecture.pdf",
+        "format": "pdf",
+        "multipage_edge_case": True,
+        "running_header": "ICAO DOC 9303 PART 11 — SECURITY MECHANISMS FOR MRTDs | UNCONTROLLED PRINT COPY",
+        "title": "ICAO Doc 9303 Part 11: Security Mechanisms for Machine Readable Travel Documents (PKI, PA, AA, EAC)",
+        "doc_type": "standard",
+        "version_date": "2023-11-15",
+        "sections": [
+            {
+                "title": "1. Cryptographic Trust Chain and CSCA Master Lists",
+                "text": (
+                    "Every issuing State establishing an electronic Machine Readable Travel Document (eMRTD) programme must operate a Country Signing Certification Authority (CSCA). "
+                    "The CSCA self-signed root certificate represents the apex of national cryptographic trust and maintains a validity period between 10 and 15 years. "
+                    "Document Signer (DS) certificates are subordinate keys issued by the CSCA strictly for signing Logical Data Structure (LDS) Security Objects (EF.SOD) on contactless chips.\n\n"
+                    "Although a Document Signer private key is actively used to sign newly personalized passport batches for only 3 months, the corresponding DS public key certificate remains cryptographi-\ncally valid for the full 10-year lifespan of all travel documents signed during that issuance window. "
+                    "Receiving border inspection and FinTech remote NFC verification backends validate EF.SOD signatures against the ICAO Public Key Directory (PKD) Master List and national Certificate Revocation Lists (CRLs) updated every 48 hours.\n\n"
+                    "During Passive Authentication (PA), the verifier reads EF.SOD (PKCS#7 / CMS signed data structure), extracts the hash values of Data Groups DG1 through DG16, recomputes SHA-256 digests over the raw chip payloads, and confirms mathematical equality. "
+                    "Passive Authentication proves that chip contents are authentic and unaltered since personalization,\ufb01nding any byte-level tampering, yet PA alone does not prevent exact bit-for-bit chip cloning onto an emulated NFC transponder."
+                ),
+                "table": [
+                    ["Mechanism", "Chip Requirement", "Protects Against", "Mandatory Status"],
+                    ["Passive Auth (PA)", "EF.SOD + DS Cert", "Data Group tampering", "Mandatory (ICAO)"],
+                    ["Active Auth (AA)", "DG15 + Private Key", "Chip cloning (challenge)", "Optional / Legacy"],
+                    ["Chip Auth (CA v1)", "DG14 + ECDH Key", "Chip cloning + eavesdrop", "Recommended (EU)"],
+                    ["Terminal Auth (TA)", "CVC Chain (EAC)", "Unauthorized biometrics", "Mandatory for DG3/DG4"]
+                ]
+            },
+            {
+                "title": "2. Chip Cloning Prevention: Active Authentication vs Chip Authentication",
+                "text": (
+                    "To defeat contactless chip cloning, eMRTDs implement either Active Authentication (AA) or Chip Authentication (CA). "
+                    "Under Active Authentication, the inspection terminal generates an 8-byte cryptographically random challenge and sends an INTERNAL AUTHENTICATE APDU command to the chip. "
+                    "The IC signs the challenge using a non-extractable RSA-2048 or ECDSA-P256 private key stored in secure hardware memory, while the verifier checks the response against the public key stored in Data Group 15 (DG15).\n\n"
+                    "Because Active Authentication relies on a challenge-response signature, privacy researchers noted a theoretical risk of challenge semantics linking across untrusted terminals. "
+                    "Chip Authentication (CA, standardized under BSI TR-03110) supersedes AA by performing an ephemeral-static Diffie-Hellman key agreement using the chip's static key pair in DG14. "
+                    "Successful establishment of a new Secure Messaging session key simultaneously proves genuine chip possession without leaving transferable digital signatures and upgrades the RF channel to AES-256-CMAC encryption.\n\n"
+                    "In remote mobile KYC workflows utilizing smartphone NFC readers, the orchestrator must execute PACE (or BAC fallback), followed immediately by Passive Authentication over DG1 (MRZ) and DG2 (high-resolution facial portrait), and finally Chip Authentication (or AA) within a strict end-to-end NFC session timeout of 4,500 milliseconds. "
+                    "If EF.SOD validation fails or the DS certificate appears on a sovereign CRL, onboarding must abort immediately with error code ERR_NFC_PKI_REVOKED."
+                )
+            },
+            {
+                "title": "3. Extended Access Control (EAC) and Biometric Data Groups",
+                "text": (
+                    "Sensitive secondary biometrics — specifically fingerprint templates in Data Group 3 (DG3) and iris images in Data Group 4 (DG4) — are locked behind Extended Access Control (EAC). "
+                    "No commercial banking or FinTech application is permitted to read DG3 or DG4 unless explicitly provisioned with short-lived Card Verifiable Certificates (CVCs) signed by a sovereign Document Verifier (DV) authority.\n\n"
+                    "Consequently, private-sector KYC compliance pipelines rely exclusively on DG1 and DG2 combined with live camera Presentation Attack Detection (PAD) to match the NFC chip portrait against the applicant's live selfie. "
+                    "Because DG2 stores an uncropped, lossless-grade facial image (typically 15–35 KB JPEG2000) completely free of polycarbonate laminate glare or lens distortion, 1:1 biometric matching against DG2 achieves a 4.2x lower False Non-Match Rate compared to matching against optically photographed passport paper."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "nbu_aml_law_361_financial_monitoring_thresholds.pdf",
+        "format": "pdf",
+        "multipage_edge_case": True,
+        "running_header": "ЗАКОН УКРАЇНИ № 361-IX ТА ПРАКТИКА ФІНМОНІТОРИНГУ НБУ | ОФІЦІЙНИЙ ДОВІДНИК СПФМ",
+        "title": "Закон України № 361-IX: Порогові фінансові операції, індикатори підозрілості та замороження активів",
+        "doc_type": "regulation",
+        "version_date": "2024-05-01",
+        "sections": [
+            {
+                "title": "Стаття 20. Порогові фінансові операції (400 000 грн та чотири ознаки)",
+                "text": (
+                    "Відповідно до статті 20 Закону України № 361-IX «Про запобігання та протидію легалізації (відмиванню) доходів, одержаних злочинним шляхом», фінансові операції є пороговими, якщо сума, на яку здійснюється кожна з них, дорівнює чи перевищує 400 000 гривень (або еквівалент в іноземній валюті за офіційним курсом НБУ на момент проведення операції) за наявності щонайменше однієї з чотирьох обов'язкових ознак.\n\n"
+                    "До вичерпного переліку чотирьох ознак порогових операцій належать: 1) зарахування або переказ коштів, надання чи отримання кредиту, коли хоча б одна із сторін-учасників має реєстрацію, місце проживання чи банківський рахунок у державі (юрисдикції), що не виконує чи неналежним чином виконує рекомендації FATF (зокрема Іран, КНДР та держава-агресор); "
+                    "2) фінансові операції політично значущих осіб (PEP), членів їхніх сімей та осіб, пов'язаних із ними; 3) платіжні операції з переказу коштів за кордон (включно з офшорними зонами, визначеними Кабінетом Міністрів України); 4) фінансові операції з готівкою (внесення, переказ, отримання готівкових коштів).\n\n"
+                    "Для суб'єктів господарювання, які проводять лотереї або азартні ігри, спеціальний поріг фінансового моніторингу становить 55 000 гривень. "
+                    "Повідомлення про порогові фінансові операції (крім операцій за ознакою іноземних юрисдикцій чорного списку, які зупиняються негайно) подається СПФМ до Держфінмоніторингу України протягом 5 робочих днів з дня їх проведення в захищеному електронному форматі."
+                ),
+                "table": [
+                    ["Категорія операції", "Сумовий поріг", "Строк звітування СПФМ", "Дія комплаєнс-системи"],
+                    ["Стандартна порогова (4 ознаки)", ">= 400 000 UAH", "До 5 робочих днів", "Автоматичний звіт у ДСФМУ"],
+                    ["Азартні ігри та лотереї", ">= 55 000 UAH", "До 5 робочих днів", "Верифікація виграшу/ставки"],
+                    ["Підозріла операція (СО)", "Незалежно від суми", "Негайно після рішення", "Кейс AML + ескалація MLRO"],
+                    ["Збіг із санкціями РНБО / ООН", "Будь-яка сума (0+)", "Негайно (протягом доби)", "Безумовне замороження активів"]
+                ]
+            },
+            {
+                "title": "Стаття 21. Підозрілі фінансові операції та ризик-орієнтований підхід",
+                "text": (
+                    "Фінансові операції або спроба їх проведення визнаються підозрілими незалежно від суми, на яку вони проводяться, якщо суб'єкт первинного фінансового моніторингу має достатні підстави для підозри, що вони є результатом злочинної діяльності або пов'язані з фінансуванням тероризму чи розповсюдження зброї масового знищення.\n\n"
+                    "Автоматизована система транзакційного моніторингу зобов'язана враховувати типологічні індикатори дроблення платежів (smurfing / structuring): серії однотипних P2P-переказів на суми 14 500–29 900 грн від різних фізичних осіб з подальшою миттєвою конвертацією у віртуальні активи або зняттям готівки через мережу банкоматів протягом 24 годин. "
+                    "Категорично заборонено розголошувати клієнту або третім особам факт формування повідомлення про підозрілу операцію (заборона tipping-off згідно зі статтею 22 Закону).\n\n"
+                    "У разі неможливості виконання заходів належної перевірки клієнта (відмова надати підтвердження джерела походження коштів при перевищенні ризик-ліміту або виявлення підробленого паспорта під час DocAI-верифікації) банк зобов'язаний відмовитися від підтримання ділових відносин та розірвати договір в односторонньому порядку протягом 3 робочих днів."
+                )
+            },
+            {
+                "title": "Стаття 23. Зупинення операцій та негайне замороження активів",
+                "text": (
+                    "СПФМ має право зупинити здійснення підозрілої фінансової операції на строк до 2 робочих днів з одночасним повідомленням Держфінмоніторингу того самого дня. "
+                    "За рішенням спеціально уповноваженого органу строк зупинення може бути продовжений до 7 робочих днів, а загальний сукупний строк блокування видаткових операцій (з урахуванням судового арешту за зверненням правоохоронних органів) не може перевищувати 30 робочих днів.\n\n"
+                    "На відміну від тимчасового зупинення, активи осіб, включених до переліку осіб, пов'язаних із провадженням терористичної діяльності або стосовно яких застосовано міжнародні санкції чи персональні економічні санкції РНБО України, підлягають негайному безстроковому замороженню без попереднього повідомлення клієнта. "
+                    "Прибуткові зарахування на заморожений рахунок можуть обліковуватися лише на окремому ескроу-субрахунку без права будь-якого списання чи розпорядження."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "eu_eidas2_arf_digital_identity_wallet.pdf",
+        "format": "pdf",
+        "multipage_edge_case": True,
+        "running_header": "EU REGULATION 2024/1183 (eIDAS 2.0) — ARCHITECTURE & REFERENCE FRAMEWORK v1.4",
+        "title": "EU eIDAS 2.0 Architecture and Reference Framework (ARF): European Digital Identity Wallet (EUDI)",
+        "doc_type": "standard",
+        "version_date": "2024-06-20",
+        "sections": [
+            {
+                "title": "1. PID and QEAA Attestation Model in EUDI Wallets",
+                "text": (
+                    "Regulation (EU) 2024/1183 amending Regulation (EU) No 910/2014 establishes the European Digital Identity (EUDI) Wallet framework, mandating that every EU Member State issue interoperable digital identity wallets meeting Level of Assurance 'High' (LoA High under ISO/IEC 29115). "
+                    "Cross-border regulated financial institutions operating within the EEA must accept EUDI Wallets for remote customer onboarding and Strong Customer Authentication (SCA).\n\n"
+                    "Core identity attributes are packaged as Person Identification Data (PID) encoded simultaneously in two dual-track formats: ISO/IEC 18013-5 mdoc (CBOR-encoded mobile driving license / identity structure) for proximity NFC/BLE flows, and IETF SD-JWT VC (Selective Disclosure JSON Web Token Verifiable Credentials) for remote OpenID4VP web/mobile flows.\n\n"
+                    "Supplementary compliance attributes — such as verified residential address, tax residency identifier, professional license, or corporate representation mandate — are issued as Qualified Electronic Attestations of Attributes (QEAA) signed by accredited Qualified Trust Service Providers (QTSPs)."
+                )
+            },
+            {
+                "title": "2. Selective Disclosure, Zero-Knowledge Privacy and Holder Binding",
+                "text": (
+                    "A foundational architectural requirement of eIDAS 2.0 is data minimization via cryptographic Selective Disclosure. "
+                    "Using salted SHA-256 hash disclosures inside SD-JWT VC, an applicant opening a low-risk payment account can prove 'age_over_18 = true' and 'nationality = UA/PL' without revealing exact birth day or birthplace unless statutorily mandated by AML directives.\n\n"
+                    "Cryptographic Holder Binding prevents credential replay by binding each PID/QEAA presentation to a hardware-backed Wallet Secure Cryptographic Device (WSCD / Secure Element Level EAL4+). "
+                    "During an OpenID4VP verification ceremony, the FinTech Relying Party transmits a fresh single-use cryptographic `nonce` (minimum 128 bits entropy); the wallet signs a Key Binding JWT (KB-JWT) inside the WSCD after local biometric unlock.\n\n"
+                    "To prevent pervasive tracking of citizens across banking and commercial services, the ARF strictly prohibits Relying Parties from requesting unmasked correlation handles unless legally authorized under AML Directive (EU) 2024/1640, and enforces Relying Party registration certificates validated directly by the wallet UI prior to attribute release."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "iso_iec_19794_5_biometric_face_interchange.pdf",
+        "format": "pdf",
+        "multipage_edge_case": True,
+        "running_header": "ISO/IEC 19794-5 & 39794-5 — BIOMETRIC FACE IMAGE DATA INTERCHANGE STANDARD",
+        "title": "ISO/IEC 19794-5 & 39794-5: Biometric Face Image Quality, Pose Angles and Illumination Compliance",
+        "doc_type": "standard",
+        "version_date": "2023-08-04",
+        "sections": [
+            {
+                "title": "1. Geometric Pose Angles (Yaw, Pitch, Roll) and Landmarks",
+                "text": (
+                    "ISO/IEC 19794-5 (and its extensible XML/ASN.1 successor ISO/IEC 39794-5) defines strict geometric tolerances for Full Frontal and Token Face Image types used in automated border control and remote KYC verification. "
+                    "Head rotation angles relative to the optical axis of the camera must remain within +/- 5.0 degrees for pitch (nodding up/down), +/- 5.0 degrees for yaw (turning left/right), and +/- 8.0 degrees for roll (head tilt).\n\n"
+                    "For Token Face Images normalized for neural embedding extraction, the horizontal eye-to-eye interpupillary distance (IPD) must measure at least 90 pixels (120 pixels recommended for high-security enrollment), with pupil centers positioned horizontally at 45%–50% from the top image border. "
+                    "Mouth expression must remain closed and neutral; smiling that exposes teeth alters lower-face anthropometric ratios and degrades cross-age cosine similarity by up to 0.06."
+                ),
+                "table": [
+                    ["Parameter", "Full Frontal Limit", "KYC Mobile Capture Limit", "Rejection Error Code"],
+                    ["Yaw Angle (Left/Right)", "+/- 5.0 deg", "+/- 10.0 deg", "ERR_FACE_POSE_YAW"],
+                    ["Pitch Angle (Up/Down)", "+/- 5.0 deg", "+/- 8.0 deg", "ERR_FACE_POSE_PITCH"],
+                    ["Roll Angle (Tilt)", "+/- 8.0 deg", "+/- 12.0 deg", "ERR_FACE_POSE_ROLL"],
+                    ["Interpupillary Dist (IPD)", ">= 90 px (120 rec.)", ">= 75 px", "ERR_FACE_LOW_RES"],
+                    ["Dynamic Range (Luminance)", ">= 7 bits gray", ">= 6.5 bits gray", "ERR_FACE_CONTRAST"]
+                ]
+            },
+            {
+                "title": "2. Radiometric Uniformity, Exposure and Compression Constraints",
+                "text": (
+                    "Illumination across the left and right facial hemispheres must be symmetrical: mean luminance difference between left and right cheek regions of interest (ROIs) must not exceed 20% in sRGB linear space. "
+                    "Hot-spot saturation (pixels with R, G, or B >= 252) on the forehead or nose bridge must cover less than 1.0% of the facial oval area, and harsh under-eye or nose-cast shadows must not obscure iris boundaries.\n\n"
+                    "When storing biometric reference portraits in audit archives, lossy compression ratios must not exceed 15:1 for JPEG (ISO/IEC 10918-1, quality factor Q >= 82) or 20:1 for JPEG 2000 (ISO/IEC 15444-1) using Region-of-Interest (ROI) encoding that allocates higher bitrates to the inner facial triangle while gently compressing background pixels."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "fintech_incident_response_pii_breach_playbook.md",
+        "format": "md",
+        "use_yaml_frontmatter": True,
+        "title": "FinTech Security Playbook: PII Breach Notification, Token Revocation and Regulatory SLA (NBU & GDPR)",
+        "doc_type": "policy",
+        "version_date": "2024-09-12",
+        "sections": [
+            {
+                "title": "1. Incident Severity Matrix and Detection Triggers",
+                "text": (
+                    "This operational playbook governs cyber-incident response whenever customer identification artifacts — including passport scans, RNOCPP tax numbers, biometric selfie templates, or BankID OAuth payloads — are exposed to unauthorized access, exfiltration, or unmasked logging.\n\n"
+                    "| Severity Tier | Scope of Exposure | Containment SLA | Executive Escalation |\n"
+                    "| :--- | :--- | :--- | :--- |\n"
+                    "| SEV-1 (Critical) | >= 100 KYC records or any unencrypted biometric/CSCA key | <= 15 minutes | CISO + CEO + DPO + MLRO |\n"
+                    "| SEV-2 (High) | 10–99 records or single privileged API key compromise | <= 30 minutes | CISO + DPO + Platform Lead |\n"
+                    "| SEV-3 (Medium) | 1–9 masked/partial records in internal staging logs | <= 4 hours | Security Operations + DPO |\n\n"
+                    "Automated SIEM detectors trigger a SEV-2 alert immediately if any production service writes a raw 10-digit Modulo-11 valid RNOCPP or `+380` phone string into `logs/traces.jsonl` or external telemetry sinks."
+                )
+            },
+            {
+                "title": "2. Statutory Notification Deadlines: NBU 24h vs GDPR 72h",
+                "text": (
+                    "Regulated Ukrainian payment institutions and partner banks operate under overlapping statutory reporting regimes that require parallel legal notification tracks:\n\n"
+                    "- **National Bank of Ukraine (NBU Resolution No. 95 Cyber Protection Rules):** Critical information security incidents (SEV-1 and qualifying SEV-2 events affecting payment availability or banking secrecy) must be preliminarily reported to the NBU Cyber Center (CSIRT-NBU) within **24 hours** of confirmed detection, followed by a root-cause forensic report within 10 business days.\n"
+                    "- **GDPR Article 33 & Ukrainian Personal Data Protection Commissioner:** Breaches posing a risk to the rights and freedoms of natural persons must be notified to the supervisory authority within **72 hours** after becoming aware of the breach. Where high risk of identity theft exists (e.g., leaked passport series/number + RNOCPP), affected individuals must also be notified directly without undue delay under GDPR Article 34."
+                )
+            },
+            {
+                "title": "3. Cryptographic Containment, Key Rotation and Forensic Preservation",
+                "text": (
+                    "Within the initial 15-minute containment window, the on-call SRE must execute deterministic credential revocation without destroying volatile forensic evidence:\n\n"
+                    "```bash\n"
+                    "# 1. Snapshot compromised container memory & Redis audit keys to immutable WORM bucket\n"
+                    "kyc-sec-cli forensics snapshot --env prod --target api-gateway --worm-retention 1825d\n"
+                    "# 2. Immediately rotate API gateway HMAC secrets, BankID mTLS certs, and Redis ACL tokens\n"
+                    "kyc-sec-cli keys rotate --scope all-kyc-tokens --grace-period 0s\n"
+                    "```\n\n"
+                    "All affected KYC object-storage pre-signed URLs must be invalidated globally, and every session token issued during the exposure window must be purged from Redis (`DEL kyc_session:*`) forcing full re-authentication."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "nbu_resolution_107_electronic_money_wallet_limits.md",
+        "format": "md",
+        "use_yaml_frontmatter": True,
+        "title": "Положення НБУ: Ліміти електронних гаманців, спрощена верифікація та платіжні операції без відкриття рахунку",
+        "doc_type": "regulation",
+        "version_date": "2024-02-18",
+        "sections": [
+            {
+                "title": "Розділ I. Класифікація електронних гаманців та ідентифікація користувачів",
+                "text": (
+                    "Емітенти електронних грошей (банки та небанківські установи платіжних послуг, що отримали ліцензію НБУ відповідно до Закону України «Про платіжні послуги») зобов'язані здійснювати ідентифікацію та верифікацію користувачів — фізичних осіб до моменту відкриття електронного гаманця та випуску електронних грошей.\n\n"
+                    "Забороняється відкриття повністю анонімних електронних гаманців для P2P-переказів або зняття готівки. "
+                    "Водночас законодавство розрізняє повну верифікацію (через BankID НБУ, кваліфікований підпис Дія.Підпис, зчитування NFC е-паспорта або повну відеоверифікацію) та спрощену належну перевірку для низькоризикових передплачених інструментів із жорсткими регуляторними лімітами залишку й обороту."
+                )
+            },
+            {
+                "title": "Розділ II. Граничні сумові ліміти залишку та місячного обороту",
+                "text": (
+                    "Регуляторні обмеження залежать від рівня завершеної KYC-верифікації клієнта та каналу поповнення гаманця:\n\n"
+                    "| Рівень KYC гаманця | Макс. разова операція | Макс. залишок на гаманці | Макс. річний/місячний оборот | Дозволені операції |\n"
+                    "| :--- | :--- | :--- | :--- | :--- |\n"
+                    "| Передплачена картка (мінімальний) | 5 000 грн | 5 000 грн | 40 000 грн / рік | Лише оплата товарів/послуг мерчантам |\n"
+                    "| Спрощений KYC (низький ризик) | 5 000 грн | 40 000 грн | 40 000 грн / місяць | Оплата послуг, комунальні платежі, без крипто/P2P за кордон |\n"
+                    "| Повний KYC (BankID / Дія / Відео) | 400 000 грн (поріг ФМ) | Без обмеження емітента | Згідно з фін. спроможністю | Повний спектр P2P, IBAN, СЕП та карток |\n\n"
+                    "При спробі зарахування коштів, що призведе до перевищення встановленого ліміту залишку у 40 000 грн на гаманці зі спрощеною верифікацією, платіжна система зобов'язана автоматично заблокувати транзакцію поповнення та перенаправити користувача на процедуру повної верифікації (Step-Up KYC)."
+                )
+            },
+            {
+                "title": "Розділ III. Платіжні операції готівкою через ПТКС без відкриття рахунку",
+                "text": (
+                    "Під час ініціювання готівкового переказу через програмно-технічний комплекс самообслуговування (ПТКС / платіжний термінал) на суму до 5 000 гривень включно достатньо підтвердження номера мобільного телефону платника одноразовим OTP-паролем або зчитування платіжної картки (крім поповнення криптобірж і гральних закладів, де ідентифікація потрібна з 1 гривні).\n\n"
+                    "Для готівкових операцій у ПТКС на суму понад 5 000 гривень і до 30 000 гривень обов'язково застосовується технологічне зчитування документа або верифікація через Дію / BankID; операції понад 30 000 гривень готівкою в терміналах без повної ідентифікації платника суворо заборонені."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "fatf_travel_rule_recommendation_16_vasp.md",
+        "format": "md",
+        "use_yaml_frontmatter": True,
+        "title": "FATF Recommendation 16 & EU TFR 2023/1113: Crypto Travel Rule and Unhosted Wallet Verification",
+        "doc_type": "standard",
+        "version_date": "2024-07-01",
+        "sections": [
+            {
+                "title": "1. Mandatory Originator and Beneficiary Payload Fields",
+                "text": (
+                    "Under updated FATF Recommendation 16 (Wire Transfers & Virtual Asset Transfers) and EU Transfer of Funds Regulation (TFR, Regulation (EU) 2023/1113), Virtual Asset Service Providers (VASPs / CASPs) must transmit and verify complete originator and beneficiary identity metadata immediately and securely alongside—or prior to—any on-chain virtual asset transfer.\n\n"
+                    "While FATF Recommendation 16 permits a de minimis threshold up to USD/EUR 1,000 for traditional cross-border wire transfers, EU TFR eliminates the de minimis exemption entirely for CASP-to-CASP crypto transfers: Travel Rule payload exchange applies starting from EUR 0.01.\n\n"
+                    "Mandatory originator data elements include: 1) originator's full legal name; 2) originator's distributed ledger account address or unique transaction reference; 3) originator's residential address (including country and street), or official passport/national identity document number, or customer identification number, or date and place of birth. "
+                    "Mandatory beneficiary data elements include the beneficiary's full legal name and DLT wallet/account identifier."
+                )
+            },
+            {
+                "title": "2. Sunrise Issue, Counterparty VASP Due Diligence and IVMS101",
+                "text": (
+                    "Travel Rule payloads are serialized using the InterVASP Messaging Standard (IVMS101) and exchanged over end-to-end encrypted off-chain channels (TRISA, TRP, Notabene) before broadcasting the blockchain transaction. "
+                    "Before transmitting PII to a counterparty VASP, the ordering institution must perform Counterparty VASP Due Diligence: verifying active regulatory licensing, absence from OFAC/EU sanctions, and GDPR/data-protection adequacy.\n\n"
+                    "If a beneficiary VASP receives a virtual asset transfer with missing, incomplete, or manifestly meaningless originator attributes (e.g., `name = 'Satoshi'` or masked placeholders), the receiving VASP must suspend crediting the funds, issue an automated RFI (Request for Information) within 3 business days, and reject or return the asset if valid IVMS101 data is not supplied."
+                )
+            },
+            {
+                "title": "3. Self-Hosted (Unhosted) Wallet Ownership Verification above EUR 1,000",
+                "text": (
+                    "For transfers involving a self-hosted (unhosted / non-custodial) blockchain address not controlled by a licensed VASP, CASPs must collect originator/beneficiary names and run blockchain analytics (Chainalysis / Elliptic KYT) for exposure to sanctioned mixers, darknet markets, or ransomware clusters on every transaction.\n\n"
+                    "Whenever a transfer to or from a self-hosted wallet exceeds EUR 1,000 (single transfer or linked transfers), EU TFR Article 14(5) mandates technical verification that the customer actually owns or controls the private key of the external address — accomplished via Satoshi micro-deposit test, cryptographic message signing (EIP-712 / BIP-322) verified during the authenticated KYC session, or live wallet proof."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "docai_multipage_pdf_ocr_table_pipeline.html",
+        "format": "html",
+        "noisy_portal_html": True,
+        "title": "DocAI Engineering Specification: Multi-Page PDF Parsing, Layout De-skewing and Table Extraction",
+        "doc_type": "technical_guide",
+        "version_date": "2024-04-09",
+        "sections": [
+            {
+                "title": "1. Native PDF Vector Text vs Scanned Raster Detection",
+                "text": (
+                    "Corporate KYB and Enhanced Due Diligence (EDD) submissions — such as multi-page tax returns, articles of incorporation, and notarized registry extracts — arrive as hybrid PDF containers mixing born-digital text streams with scanned stamp pages. "
+                    "The DocAI ingestion router classifies each page independently before invoking expensive GPU OCR.\n\n"
+                    "A PDF page is routed to fast native stream extraction (`pypdf` / `pdfium`) only if extracted character density exceeds 120 printable characters per page, embedded font glyph coverage is >= 98% without `.notdef` / `\\ufffd` replacement boxes, and raster image coverage occupies < 40% of page area. "
+                    "Otherwise, the page is rasterized at 300 DPI (or 400 DPI for dense tabular tax declarations) and routed through the Vision-OCR layout pipeline."
+                ),
+                "html_table": {
+                    "headers": ["Document Class", "Target Raster DPI", "Layout Engine", "p95 Page SLA"],
+                    "rows": [
+                        ["Born-Digital Bank Statement", "Native Stream (0 DPI)", "Direct PDF AST + Table Grid", "35 ms / page"],
+                        ["Scanned Tax Declaration (EDD)", "400 DPI RGB", "De-skew + Cell-Transformer OCR", "680 ms / page"],
+                        ["Multi-Page Corporate Charter", "300 DPI RGB", "2-Column Reading-Order + Stamp Det.", "520 ms / page"]
+                    ]
+                }
+            },
+            {
+                "title": "2. Two-Column Reading Order and Running Header Suppression",
+                "text": (
+                    "Bilingual Ukrainian-English contracts and legal gazettes frequently employ two-column layouts accompanied by repeating page headers, watermarks, and page footers ('Page X of Y'). "
+                    "Naive top-to-bottom Y-coordinate sorting merges left-column and right-column sentences into unreadable gibberish.\n\n"
+                    "DocAI applies XY-Cut recursive projection splitting to isolate column bounding boxes prior to line ordering, and computes cross-page edge n-gram frequency across the top 8% and bottom 8% vertical margins. "
+                    "Any header or footer string repeating across >= 2 pages (modulo page digits) is stripped before section segmentation so chunks never split mid-sentence across a page break."
+                )
+            },
+            {
+                "title": "3. Cross-Page Financial Table Reconstruction and Checksum Audit",
+                "text": (
+                    "Bank account statements and UBO ownership schedules often span 3 to 15 pages where column headers appear only on page 1. "
+                    "The table stitcher matches column X-axis anchor boundaries (tolerance +/- 4 pixels) across consecutive pages, re-attaches the canonical `<thead>` schema to continuation rows, and validates arithmetic row-sum invariants (`opening_balance + credits - debits == closing_balance`) to catch OCR digit substitutions or PDF tampering."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "docai_deepfake_injection_camera_security.html",
+        "format": "html",
+        "noisy_portal_html": True,
+        "title": "DocAI Biometric Defense: Virtual Camera Injection, WebRTC Attestation and Deepfake Detection",
+        "doc_type": "technical_guide",
+        "version_date": "2024-08-19",
+        "sections": [
+            {
+                "title": "1. Presentation Attacks vs Digital Stream Injection Attacks",
+                "text": (
+                    "Modern biometric fraud has shifted from physical Presentation Attacks (holding a printed photo or tablet screen in front of a real lens, ISO/IEC 30107) toward Digital Injection Attacks. "
+                    "In an injection attack, the adversary bypasses the physical optical sensor entirely by hooking OBS Virtual Camera, V4L2 loopback drivers, rooted Android HAL camera feeds, or WebRTC JavaScript `getUserMedia` monkey-patching to feed real-time face-swapped deepfake video.\n\n"
+                    "Because injected synthetic streams exhibit zero screen moiré and flawless lighting, purely visual passive liveness models trained only on paper/screen replays suffer up to 38% false acceptance unless paired with hardware device attestation and active spatio-temporal challenge telemetry."
+                ),
+                "html_list": [
+                    "Hardware Attestation: Apple App Attest / Android Play Integrity API hardware-backed verdict required before issuing a KYC upload token.",
+                    "Virtual Driver Blacklist: Enumerate WebRTC `MediaDeviceInfo.label` and USB VID/PID descriptors; reject virtual splitters (`OBS`, `ManyCam`, `SplitCam`, `DroidCam`, `v4l2loopback`).",
+                    "Frame Timing & PRNU Sensor Noise: Verify CMOS Photo-Response Non-Uniformity (PRNU) high-frequency sensor noise and natural VSync jitter absent in transcoded `ffmpeg` streams."
+                ]
+            },
+            {
+                "title": "2. Randomized Color-Flash Challenge (Chroma-Reflection Liveness)",
+                "text": (
+                    "For high-risk remote account opening and PEP video verification, DocAI executes a 1.8-second cryptographically seeded Chroma-Reflection sequence on the user's screen while recording raw un-recompressed frames at 30 fps.\n\n"
+                    "The server generates a random 4-color sequence (e.g., Cyan -> Amber -> Magenta -> White) with unpredictable transition timestamps. "
+                    "The verification neural network measures spectral reflection delta on the applicant's corneal specular highlights, nasal bridge, and glossy polycarbonate ID card held in frame, requiring temporal lag between 45 ms and 190 ms; pre-rendered deepfakes or high-latency real-time GPU face-swappers (> 260 ms lag) fail deterministically."
+                )
+            },
+            {
+                "title": "3. Frequency-Domain GAN/Diffusion Artifact Forensics",
+                "text": (
+                    "Every video keyframe undergoes 2D Discrete Fourier Transform (DFT) high-pass residual analysis alongside temporal remote Photoplethysmography (rPPG) micro-pulse coherence across forehead and cheek patches. "
+                    "Real-time face-swap autoencoders (DeepFaceLive, SimSwap) leave characteristic checkerboard upsampling peaks in azimuthal frequency spectra and boundary blending discontinuities around jawline occlusion masks; frames scoring `injection_prob >= 0.45` trigger immediate session termination (`ERR_BIOMETRIC_STREAM_INJECTION`) and Fraud Operations review."
+                )
+            }
+        ]
+    },
+    {
+        "filename": "kyb_beneficial_ownership_registry_verification.html",
+        "format": "html",
+        "noisy_portal_html": True,
+        "title": "KYB Corporate Compliance Standard: Multi-Tier UBO Calculation, EDR Verification and Trust Structures",
+        "doc_type": "policy",
+        "version_date": "2024-03-27",
+        "sections": [
+            {
+                "title": "1. Direct vs Indirect Ownership Thresholds (>= 25% Rule)",
+                "text": (
+                    "When onboarding a legal entity (Know Your Business — KYB), compliance analysts must reconstruct the complete ownership graph up to natural persons who qualify as Ultimate Beneficial Owners (Кінцеві бенефіціарні власники — КБВ / UBO).\n\n"
+                    "Under Ukrainian AML Law No. 361-IX and FATF Recommendation 24, a natural person is a UBO if they exercise decisive influence (`вирішальний вплив`) over the entity, including direct or indirect ownership of **25% or more** of charter capital or voting rights. "
+                    "Indirect ownership across holding chains is calculated multiplicatively unless an intermediate parent exercises > 50% majority control, in which case full control propagates down the chain; e.g., Person A owning 60% of Holding X which owns 30% of Client Y exercises decisive control over Holding X and thus controls the 30% block (>= 25%) in Client Y."
+                ),
+                "html_table": {
+                    "headers": ["Entity Structure Type", "Required Registry Source", "Max Extract Age", "Fallback When No >=25% Owner"],
+                    "rows": [
+                        ["Ukrainian LLC / JSC (ТОВ / АТ)", "ЄДР (Unified State Register API)", "Real-time API (<= 24h)", "Identify Senior Managing Official (CEO)"],
+                        ["EU / UK Holding Subsidiary", "BORIS / Companies House PSC + Apostille", "<= 30 calendar days", "Board of Directors + Senior Executive"],
+                        ["Discretionary Trust / Foundation", "Trust Deed + Protector/Trustee Roster", "<= 30 calendar days", "Settlor + All Trustees + Protector + Beneficiaries"]
+                    ]
+                }
+            },
+            {
+                "title": "2. Mandatory Discrepancy Reporting to Ministry of Justice",
+                "text": (
+                    "Financial institutions may never rely solely on applicant-submitted ownership charts. "
+                    "The KYB engine queries the Ukrainian Unified State Register (ЄДР) via signed API and compares declared UBOs against corporate charter documents, shareholder registers, and foreign commercial registries.\n\n"
+                    "If the SPFM discovers an inconsistency or incompleteness between actual UBO ownership established during CDD/EDD and the official record in ЄДР, the institution is legally obligated to flag the discrepancy, notify the state registrar / Ministry of Justice of Ukraine via the official electronic discrepancy portal, and elevate the corporate client's risk tier until resolved."
+                )
+            },
+            {
+                "title": "3. Complex Offshore Layers, Nominee Shareholders and Trusts",
+                "text": (
+                    "Corporate structures involving more than 3 cross-border holding layers without clear economic rationale, bearer shares (strictly prohibited for onboarding), or undisclosed nominee directors trigger mandatory Enhanced Due Diligence (EDD). "
+                    "For foreign trusts, foundations, or fiducie arrangements, every natural person acting as settlor (засновник), trustee (довірчий власник), protector (протектор), and beneficiary (або клас вигодоодержувачів) must undergo individual KYC identity verification and sanctions/PEP screening regardless of percentage thresholds."
+                )
+            }
+        ]
     }
 ]
 
 
 def create_pdf(filepath: Path, doc_data: dict):
-    """Створює валідний PDF файл зі структурою заголовків, тексту та таблиці."""
-    doc = SimpleDocTemplate(str(filepath), pagesize=letter, leftMargin=36, rightMargin=36, topMargin=36, bottomMargin=36)
+    """Створює валідний PDF файл зі структурою заголовків, тексту, таблиць та (для multipage edge-кейсів) колонтитулами й розривами сторінок."""
+    is_multipage = bool(doc_data.get("multipage_edge_case"))
+    full_blob = doc_data["title"] + " ".join(s["text"] for s in doc_data["sections"])
+    needs_unicode_font = any(ord(ch) > 127 for ch in full_blob)
+    font_name = _resolve_pdf_unicode_font() if needs_unicode_font else "Helvetica"
+
+    doc = SimpleDocTemplate(
+        str(filepath),
+        pagesize=letter,
+        leftMargin=36,
+        rightMargin=36,
+        topMargin=54 if is_multipage else 36,
+        bottomMargin=50 if is_multipage else 36,
+    )
     styles = getSampleStyleSheet()
-    
+
     title_style = ParagraphStyle(
         'DocTitle',
         parent=styles['Heading1'],
+        fontName=font_name,
         fontSize=14,
         leading=18,
         textColor=colors.HexColor('#1a365d'),
@@ -687,6 +1125,7 @@ def create_pdf(filepath: Path, doc_data: dict):
     meta_style = ParagraphStyle(
         'DocMeta',
         parent=styles['Normal'],
+        fontName=font_name,
         fontSize=9,
         leading=12,
         textColor=colors.HexColor('#4a5568'),
@@ -695,6 +1134,7 @@ def create_pdf(filepath: Path, doc_data: dict):
     h2_style = ParagraphStyle(
         'DocH2',
         parent=styles['Heading2'],
+        fontName=font_name,
         fontSize=11,
         leading=15,
         textColor=colors.HexColor('#2b6cb0'),
@@ -704,6 +1144,7 @@ def create_pdf(filepath: Path, doc_data: dict):
     body_style = ParagraphStyle(
         'DocBody',
         parent=styles['Normal'],
+        fontName=font_name,
         fontSize=9.5,
         leading=13.5,
         textColor=colors.HexColor('#2d3748'),
@@ -712,28 +1153,76 @@ def create_pdf(filepath: Path, doc_data: dict):
 
     story = []
     story.append(Paragraph(html.escape(doc_data["title"]), title_style))
-    story.append(Paragraph(f"<b>Type:</b> {html.escape(doc_data['doc_type'])} | <b>Date:</b> {html.escape(doc_data['version_date'])}", meta_style))
+    story.append(Paragraph(f"Type: {html.escape(doc_data['doc_type'])} | Date: {html.escape(doc_data['version_date'])}", meta_style))
     story.append(Spacer(1, 4))
 
-    for sec in doc_data["sections"]:
+    sections = doc_data["sections"]
+    for idx, sec in enumerate(sections):
         story.append(Paragraph(html.escape(sec["title"]), h2_style))
-        story.append(Paragraph(html.escape(sec["text"]), body_style))
-        story.append(Spacer(1, 4))
+        for para in sec["text"].split("\n\n"):
+            if para.strip():
+                story.append(Paragraph(html.escape(para.strip()).replace("\n", "<br/>"), body_style))
 
-    doc.build(story)
+        if "table" in sec and sec["table"]:
+            tbl = Table(sec["table"], hAlign="LEFT")
+            tbl.setStyle(TableStyle([
+                ('FONTNAME', (0, 0), (-1, -1), font_name),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e2e8f0')),
+                ('TEXTCOLOR', (0, 0), (-1, 0), colors.HexColor('#1a202c')),
+                ('FONTSIZE', (0, 0), (-1, -1), 8),
+                ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 4),
+                ('GRID', (0, 0), (-1, -1), 0.5, colors.HexColor('#cbd5e0')),
+            ]))
+            story.append(Spacer(1, 4))
+            story.append(tbl)
+            story.append(Spacer(1, 6))
+
+        story.append(Spacer(1, 4))
+        if is_multipage and idx < len(sections) - 1:
+            story.append(PageBreak())
+
+    running_hdr = doc_data.get("running_header", "OFFICIAL COMPLIANCE CORPUS | INTERNAL COPY")
+
+    def _draw_running_header_footer(canvas_obj, doc_obj):
+        canvas_obj.saveState()
+        canvas_obj.setFont(font_name, 7.5)
+        canvas_obj.setFillColor(colors.HexColor('#718096'))
+        canvas_obj.drawString(36, letter[1] - 28, running_hdr)
+        canvas_obj.drawString(36, 22, f"CONFIDENTIAL | {running_hdr[:48]}")
+        canvas_obj.drawRightString(letter[0] - 36, 22, f"Page {doc_obj.page} of {len(sections)}")
+        canvas_obj.restoreState()
+
+    if is_multipage:
+        doc.build(story, onFirstPage=_draw_running_header_footer, onLaterPages=_draw_running_header_footer)
+    else:
+        doc.build(story)
 
 
 def create_markdown(filepath: Path, doc_data: dict):
-    """Створює структурований Markdown документ."""
-    lines = [
-        f"# {doc_data['title']}",
-        "",
-        f"> **Document Type:** {doc_data['doc_type']}  ",
-        f"> **Effective Date / Version:** {doc_data['version_date']}  ",
-        "",
-        "---",
-        ""
-    ]
+    """Створює структурований Markdown документ (підтримує як класичні мета-цитати, так і YAML frontmatter + таблиці)."""
+    if doc_data.get("use_yaml_frontmatter"):
+        lines = [
+            "---",
+            f'title: "{doc_data["title"]}"',
+            f"doc_type: {doc_data['doc_type']}",
+            f"version_date: {doc_data['version_date']}",
+            "classification: public_normative_reference",
+            "---",
+            "",
+            f"# {doc_data['title']}",
+            "",
+        ]
+    else:
+        lines = [
+            f"# {doc_data['title']}",
+            "",
+            f"> **Document Type:** {doc_data['doc_type']}  ",
+            f"> **Effective Date / Version:** {doc_data['version_date']}  ",
+            "",
+            "---",
+            ""
+        ]
     for sec in doc_data["sections"]:
         lines.append(f"## {sec['title']}")
         lines.append("")
@@ -743,45 +1232,97 @@ def create_markdown(filepath: Path, doc_data: dict):
 
 
 def create_html(filepath: Path, doc_data: dict):
-    """Створює валідний семантичний HTML5 документ."""
+    """Створює HTML5 документ (чистий або портальний HTML із шумовими банерами, сайдбаром, таблицями й списками)."""
+    noisy = bool(doc_data.get("noisy_portal_html"))
     sections_html = []
     for sec in doc_data["sections"]:
+        paras_html = "\n            ".join(
+            f"<p>{html.escape(p.strip())}</p>"
+            for p in sec["text"].split("\n\n")
+            if p.strip()
+        )
+        extra_html = ""
+        if "html_table" in sec:
+            th_cells = "".join(f"<th>{html.escape(h)}</th>" for h in sec["html_table"]["headers"])
+            tr_rows = []
+            for r in sec["html_table"]["rows"]:
+                tds = "".join(f"<td>{html.escape(c)}</td>" for c in r)
+                tr_rows.append(f"<tr>{tds}</tr>")
+            extra_html += (
+                f"\n            <table><thead><tr>{th_cells}</tr></thead>"
+                f"<tbody>{''.join(tr_rows)}</tbody></table>"
+            )
+        if "html_list" in sec:
+            lis = "".join(f"<li>{html.escape(item)}</li>" for item in sec["html_list"])
+            extra_html += f"\n            <ul>{lis}</ul>"
+
         sections_html.append(f"""
         <section>
-            <h2>{sec['title']}</h2>
-            <p>{sec['text']}</p>
+            <h2>{html.escape(sec['title'])}</h2>
+            {paras_html}{extra_html}
         </section>""")
-    
+
+    noise_top = ""
+    noise_bottom = ""
+    title_suffix = ""
+    if noisy:
+        title_suffix = " | FinTech Compliance Portal"
+        noise_top = """
+    <!-- Portal Cookie Consent & Navigation Noise (must be stripped by HTMLParser) -->
+    <div id="cookie-consent-banner" class="cookie-banner" role="banner">
+        We use functional and analytics cookies on the FinTech Compliance Portal. Accept All | Reject Non-Essential.
+    </div>
+    <nav class="top-nav" role="navigation">
+        <a href="/home">Portal Home</a> &raquo; <a href="/standards">DocAI Standards</a> &raquo; <span>Active Specification</span>
+    </nav>
+    <div class="breadcrumb">Home / Regulatory &amp; Engineering Wiki / v2024</div>
+    <aside class="sidebar-toc" role="complementary">
+        <h4>Related Portal Links</h4>
+        <ul><li>Download PDF Mirror</li><li>Subscribe to Regulatory Alerts</li><li>Contact MLRO Desk</li></ul>
+    </aside>
+    <script>window.__PORTAL_TELEMETRY__ = {trackPageView: true, build: "2024.11"};</script>
+    <style>.cookie-banner { display:block; background:#111; }</style>"""
+        noise_bottom = """
+    <footer role="contentinfo">
+        Copyright 2024 FinTech Compliance Portal. Uncontrolled web mirror — verify against master Gazette.
+    </footer>"""
+
     html_content = f"""<!DOCTYPE html>
 <html lang="uk">
 <head>
     <meta charset="UTF-8">
-    <title>{doc_data['title']}</title>
-    <meta name="doc-type" content="{doc_data['doc_type']}">
-    <meta name="version-date" content="{doc_data['version_date']}">
+    <title>{html.escape(doc_data['title'])}{title_suffix}</title>
+    <meta name="doc-type" content="{html.escape(doc_data['doc_type'])}">
+    <meta name="version-date" content="{html.escape(doc_data['version_date'])}">
 </head>
-<body>
+<body>{noise_top}
     <header>
-        <h1>{doc_data['title']}</h1>
+        <h1>{html.escape(doc_data['title'])}</h1>
         <div class="metadata">
-            <span class="type">Type: {doc_data['doc_type']}</span>
-            <span class="date">Date: {doc_data['version_date']}</span>
+            <span class="type">Type: {html.escape(doc_data['doc_type'])}</span>
+            <span class="date">Date: {html.escape(doc_data['version_date'])}</span>
         </div>
     </header>
     <main>
         {"".join(sections_html)}
-    </main>
+    </main>{noise_bottom}
 </body>
 </html>"""
     filepath.write_text(html_content, encoding="utf-8")
 
 
 def build_corpus() -> int:
-    """Генерує повний корпус документів у data/corpus/."""
+    """Генерує повний нормативно-технічний корпус документів (з багатосторінковими edge-кейсами та 3 видами дублікатів) у data/corpus/."""
     CORPUS_DIR.mkdir(parents=True, exist_ok=True)
+    for old_f in CORPUS_DIR.iterdir():
+        if old_f.is_file() and not old_f.name.startswith("."):
+            old_f.unlink()
+
+    doc_lookup = {}
     count = 0
     for doc in DOCUMENTS_DATA:
         filepath = CORPUS_DIR / doc["filename"]
+        doc_lookup[doc["filename"]] = doc
         fmt = doc["format"]
         if fmt == "pdf":
             create_pdf(filepath, doc)
@@ -791,13 +1332,42 @@ def build_corpus() -> int:
             create_html(filepath, doc)
         count += 1
 
-    # Створюємо 1 спеціальний дублікат для демонстрації та тестування дедуплікації:
+    # 1. Exact file duplicate (класичний байтовий/текстовий дублікат):
     duplicate_path = CORPUS_DIR / "duplicate_fatf_rec10.md"
     orig_path = CORPUS_DIR / "fatf_recommendation_10_cdd.md"
     duplicate_path.write_text(orig_path.read_text(encoding="utf-8"), encoding="utf-8")
     count += 1
 
-    print(f"✅ Успішно згенеровано {count} документів (включно з 1 тестовим дублікатом) у {CORPUS_DIR}")
+    # 2. Cross-format noisy portal duplicate (той самий документ FATF Rec 12, але опублікований як портальний HTML із cookie-банером і сайдбаром):
+    fatf12_doc = dict(doc_lookup["fatf_recommendation_12_pep.md"])
+    fatf12_html_mirror = dict(fatf12_doc)
+    fatf12_html_mirror["filename"] = "fatf_recommendation_12_pep_portal_mirror.html"
+    fatf12_html_mirror["format"] = "html"
+    fatf12_html_mirror["noisy_portal_html"] = True
+    create_html(CORPUS_DIR / fatf12_html_mirror["filename"], fatf12_html_mirror)
+    count += 1
+
+    # 3. Near-duplicate reformatted copy (Положення НБУ № 65 CDD із YAML-шапкою та дрібною редакторською приміткою в кінці — перевірка Shingle Jaccard >= 0.88):
+    nbu_cdd_orig = doc_lookup["nbu_res65_risk_assessment_cdd.md"]
+    nbu_cdd_near = {
+        "filename": "nbu_res65_risk_assessment_cdd_reformatted_copy.md",
+        "format": "md",
+        "use_yaml_frontmatter": True,
+        "title": nbu_cdd_orig["title"],
+        "doc_type": nbu_cdd_orig["doc_type"],
+        "version_date": nbu_cdd_orig["version_date"],
+        "sections": [
+            {"title": nbu_cdd_orig["sections"][0]["title"], "text": nbu_cdd_orig["sections"][0]["text"]},
+            {
+                "title": nbu_cdd_orig["sections"][1]["title"],
+                "text": nbu_cdd_orig["sections"][1]["text"] + " (Копія для внутрішнього комплаєнс-реєстру).",
+            },
+        ],
+    }
+    create_markdown(CORPUS_DIR / nbu_cdd_near["filename"], nbu_cdd_near)
+    count += 1
+
+    print(f"✅ Успішно згенеровано {count} документів (48 унікальних + 3 різнотипні дублікати з edge-кейсами) у {CORPUS_DIR}")
     return count
 
 

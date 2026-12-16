@@ -1,22 +1,22 @@
 {
   "structure_aware": {
-    "total_chunks": 81,
-    "mean_tokens": 106.4,
-    "std_tokens": 28.5,
-    "min_tokens": 22,
-    "max_tokens": 206,
-    "mean_chars": 427.1,
-    "sentence_integrity_rate": 0.938,
+    "total_chunks": 113,
+    "mean_tokens": 178.1,
+    "std_tokens": 115.4,
+    "min_tokens": 61,
+    "max_tokens": 515,
+    "mean_chars": 604.2,
+    "sentence_integrity_rate": 0.956,
     "section_context_rate": 1.0
   },
   "fixed_size": {
-    "total_chunks": 79,
-    "mean_tokens": 95.8,
-    "std_tokens": 34.8,
-    "min_tokens": 12,
-    "max_tokens": 125,
-    "mean_chars": 383.8,
-    "sentence_integrity_rate": 0.494,
+    "total_chunks": 148,
+    "mean_tokens": 120.7,
+    "std_tokens": 74.7,
+    "min_tokens": 11,
+    "max_tokens": 311,
+    "mean_chars": 422.0,
+    "sentence_integrity_rate": 0.331,
     "section_context_rate": 0.0
   }
 }

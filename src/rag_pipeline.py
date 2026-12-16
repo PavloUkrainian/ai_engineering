@@ -1,10 +1,10 @@
 """
-Модуль RAG-пайплайну (Retrieval-Augmented Generation) з джерелами та контролем контексту.
+Модуль RAG-пайплайну (Retrieval-Augmented Generation) з верифікованими цитатами за chunk_id та контролем контексту.
 Реалізує:
 1. Контроль бюджету токенів на контекст (Token Budget).
-2. Обов'язкове цитування джерел [Документ, Розділ] для кожного твердження.
+2. Обов'язкове цитування джерел за точним ідентифікатором чанка `[chunk_id]` (із автоматичним резолвінгом метаданих документа й розділу та підтримкою legacy-формату `[Документ, Розділ]`).
 3. Пороговий механізм відмови («У наданих документах немає цієї інформації») без галюцинацій.
-4. Підтримку версій промптів (rag_v1 та rag_v2).
+4. Підтримку версій промптів (`rag_v1` та `rag_v2`).
 """
 
 from dataclasses import dataclass, field, asdict
@@ -35,12 +35,15 @@ REFUSAL_PHRASES = [
     "не знаю"
 ]
 
+CHUNK_ID_PATTERN = re.compile(r'\b([a-z0-9][a-z0-9_]*_(?:ch|fixed_)\d{3})\b', re.IGNORECASE)
+
 
 @dataclass
 class Citation:
-    """Вилучене посилання на джерело."""
-    doc_title: str
-    section_title: str
+    """Вилучене посилання на джерело з прив'язкою до точного chunk_id."""
+    doc_title: str = ""
+    section_title: str = ""
+    chunk_id: str = ""
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -52,6 +55,8 @@ class RAGResponse:
     query: str
     answer: str
     citations: List[Citation] = field(default_factory=list)
+    cited_chunk_ids: List[str] = field(default_factory=list)
+    retrieved_chunk_ids: List[str] = field(default_factory=list)
     sources_used: List[str] = field(default_factory=list)
     is_refusal: bool = False
     context_tokens: int = 0
@@ -69,14 +74,14 @@ class RAGResponse:
 
 
 class ContextBuilder:
-    """Конструктор контексту з контролем бюджету токенів."""
+    """Конструктор контексту з контролем бюджету токенів та явними chunk_id."""
 
     def __init__(self, token_budget: int = DEFAULT_TOKEN_BUDGET):
         self.token_budget = token_budget
 
     def build_context(self, chunks: List[SearchResult]) -> Tuple[str, List[SearchResult], int]:
         """
-        Формує структурований блок контексту для LLM,
+        Формує структурований блок контексту для LLM із явним CHUNK_ID для кожного фрагмента,
         не перевищуючи жорсткий бюджет токенів.
         """
         formatted_blocks = []
@@ -85,17 +90,20 @@ class ContextBuilder:
 
         for i, chunk in enumerate(chunks, 1):
             block = (
-                f"[ДЖЕРЕЛО {i}]:\n"
+                f"[ДЖЕРЕЛО {i} | CHUNK_ID: {chunk.chunk_id}]:\n"
+                f"chunk_id: {chunk.chunk_id}\n"
                 f"Документ: {chunk.doc_title}\n"
                 f"Розділ: {chunk.section_title}\n"
-                f"Тип документа: {chunk.doc_type}\n"
+                f"Тип документа: {chunk.doc_type} | Дата версії: {chunk.version_date}\n"
                 f"Зміст:\n{chunk.text}\n"
             )
             block_tokens = count_tokens(block)
 
-            # Перевірка ліміту бюджету токенів
             if current_tokens + block_tokens > self.token_budget:
-                logger.info(f"Досягнуто ліміт токенів контексту ({current_tokens}/{self.token_budget}). Чанк {chunk.chunk_id} пропущено.")
+                logger.info(
+                    f"Досягнуто ліміт токенів контексту ({current_tokens}/{self.token_budget}). "
+                    f"Чанк {chunk.chunk_id} пропущено."
+                )
                 break
 
             formatted_blocks.append(block)
@@ -114,24 +122,105 @@ def is_refusal_response(text: str) -> bool:
     return any(phrase in lower for phrase in REFUSAL_PHRASES)
 
 
-def extract_citations(text: str) -> List[Citation]:
+def extract_citations(
+    text: str,
+    chunk_lookup: Optional[Dict[str, SearchResult]] = None,
+) -> List[Citation]:
     """
-    Вилучає всі цитування з тексту формату [Назва документа, Розділ].
+    Вилучає цитування з тексту відповіді:
+    1) Основний надійний формат за ID чанка: `[chunk_id]` або `[chunk_id | Назва документа, Розділ]`
+       (наприклад, `[icao_doc9303_p3_td1_ch002]`), резолвлячи точні `doc_title` та `section_title` із `chunk_lookup`.
+    2) Fallback-підтримка текстового формату `[Назва документа, Розділ]` (для зворотної сумісності з агентом Кейсів 3–4).
     """
     citations: List[Citation] = []
-    # Шукаємо патерни [Документ, Розділ]
-    matches = re.findall(r'\[([^\]\n]+?),\s*([^\]\n]+?)\]', text)
-    seen = set()
-    for doc, sec in matches:
-        doc_clean = doc.strip()
-        sec_clean = sec.strip()
-        # Фільтруємо технічні теги типу [ДЖЕРЕЛО 1]
-        if doc_clean.upper().startswith("ДЖЕРЕЛО") or not doc_clean or not sec_clean:
+    seen_chunk_ids = set()
+    seen_pairs = set()
+    lookup = chunk_lookup or {}
+
+    # 1. Вилучення всіх квадратних дужок [...]
+    bracket_blocks = re.findall(r'\[([^\]\n]+)\]', text)
+    for raw_block in bracket_blocks:
+        block = raw_block.strip()
+        if not block or block.upper().startswith("ДЖЕРЕЛО"):
             continue
-        key = (doc_clean, sec_clean)
-        if key not in seen:
-            seen.add(key)
-            citations.append(Citation(doc_title=doc_clean, section_title=sec_clean))
+        # Ігноруємо числові масиви типу [-1, 5, 7, 9, ...] або [3, 5, 7, ...]
+        if re.fullmatch(r'[\-\d,\s\.]+', block):
+            continue
+        # Ігноруємо службові маркери PII та user-feedback
+        if block.upper().endswith("_REDACTED") or block.upper() == "TRAVEL-RULE-CHECK":
+            continue
+
+        # Перевіряємо, чи містить дужка chunk_id (один або кілька через кому/крапку з комою)
+        cids_in_block = [m.lower() for m in CHUNK_ID_PATTERN.findall(block)]
+        if cids_in_block:
+            # Додатковий текстовий опис після '|' (якщо модель навела [chunk_id | Doc, Section])
+            explicit_doc, explicit_sec = "", ""
+            if "|" in block:
+                after_pipe = block.split("|", 1)[1].strip()
+                if "," in after_pipe:
+                    d_part, s_part = after_pipe.rsplit(",", 1)
+                    explicit_doc, explicit_sec = d_part.strip(), s_part.strip()
+                else:
+                    explicit_doc = after_pipe
+
+            for cid in cids_in_block:
+                if cid in seen_chunk_ids:
+                    continue
+                seen_chunk_ids.add(cid)
+                if cid in lookup:
+                    ch = lookup[cid]
+                    citations.append(
+                        Citation(
+                            doc_title=ch.doc_title,
+                            section_title=ch.section_title,
+                            chunk_id=ch.chunk_id,
+                        )
+                    )
+                    seen_pairs.add((ch.doc_title, ch.section_title))
+                else:
+                    doc_fallback = explicit_doc or cid.rsplit("_ch", 1)[0]
+                    sec_fallback = explicit_sec or cid
+                    citations.append(
+                        Citation(
+                            doc_title=doc_fallback,
+                            section_title=sec_fallback,
+                            chunk_id=cid,
+                        )
+                    )
+            continue
+
+        # 2. Fallback: формат [Назва документа, Розділ]
+        if "," in block:
+            # Використовуємо rsplit(',', 1), якщо в самій назві документа є коми (наприклад, "Blur, Glare, and Shadow, 1. Blur...")
+            matched_chunk: Optional[SearchResult] = None
+            for ch in lookup.values():
+                if ch.doc_title.lower() in block.lower() and ch.section_title.lower() in block.lower():
+                    matched_chunk = ch
+                    break
+
+            if matched_chunk is not None:
+                if matched_chunk.chunk_id not in seen_chunk_ids:
+                    seen_chunk_ids.add(matched_chunk.chunk_id)
+                    seen_pairs.add((matched_chunk.doc_title, matched_chunk.section_title))
+                    citations.append(
+                        Citation(
+                            doc_title=matched_chunk.doc_title,
+                            section_title=matched_chunk.section_title,
+                            chunk_id=matched_chunk.chunk_id,
+                        )
+                    )
+                continue
+
+            doc_part, sec_part = block.split(",", 1)
+            doc_clean = doc_part.strip()
+            sec_clean = sec_part.strip()
+            if not doc_clean or not sec_clean:
+                continue
+            key = (doc_clean, sec_clean)
+            if key not in seen_pairs:
+                seen_pairs.add(key)
+                citations.append(Citation(doc_title=doc_clean, section_title=sec_clean, chunk_id=""))
+
     return citations
 
 
@@ -214,6 +303,8 @@ class RAGPipeline:
 
         # 3. Побудова контексту в межах ліміту токенів
         context_str, used_chunks, context_tokens = self.context_builder.build_context(chunks)
+        chunk_lookup = {ch.chunk_id.lower(): ch for ch in used_chunks}
+        retrieved_chunk_ids = [ch.chunk_id for ch in used_chunks]
 
         # 4. Завантаження системного промпту
         system_prompt = self._load_prompt(prompt_version)
@@ -223,7 +314,7 @@ class RAGPipeline:
             f"{context_str}\n\n"
             f"ЗАПИТАННЯ КОРИСТУВАЧА:\n"
             f"{query}\n\n"
-            f"Надай точну відповідь строго за правилами та з обов'язковими цитатами [Документ, Розділ]."
+            f"Надай точну відповідь строго за правилами та обов'язково цитуй точні ідентифікатори чанків у квадратних дужках [chunk_id]."
         )
 
         # 5. Виклик моделі через клієнт
@@ -235,12 +326,15 @@ class RAGPipeline:
 
         answer_text = llm_resp.content.strip()
 
-        # 6. Екстракція цитат та джерел
-        citations = extract_citations(answer_text)
-        sources_used = list({f"{c.doc_title} > {c.section_title}" for c in citations})
+        # 6. Екстракція цитат за chunk_id (із автоматичним резолвінгом метаданих документа й розділу)
+        citations = extract_citations(answer_text, chunk_lookup=chunk_lookup)
+        cited_chunk_ids = [c.chunk_id for c in citations if c.chunk_id]
+        sources_used = list({
+            f"{c.chunk_id}: {c.doc_title} > {c.section_title}" if c.chunk_id else f"{c.doc_title} > {c.section_title}"
+            for c in citations
+        })
         if not sources_used and used_chunks:
-            # Джерела, які реально увійшли в контекст
-            sources_used = [f"{ch.doc_title} > {ch.section_title}" for ch in used_chunks]
+            sources_used = [f"{ch.chunk_id}: {ch.doc_title} > {ch.section_title}" for ch in used_chunks]
 
         is_refusal = is_refusal_response(answer_text)
         latency_ms = (time.perf_counter() - start_time) * 1000.0
@@ -249,6 +343,8 @@ class RAGPipeline:
             query=query,
             answer=answer_text,
             citations=citations,
+            cited_chunk_ids=cited_chunk_ids,
+            retrieved_chunk_ids=retrieved_chunk_ids,
             sources_used=sources_used,
             is_refusal=is_refusal,
             context_tokens=context_tokens,

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>KYB Corporate Compliance Standard: Multi-Tier UBO Calculation, EDR Verification and Trust Structures | FinTech Compliance Portal</title>
+    <meta name="doc-type" content="policy">
+    <meta name="version-date" content="2024-03-27">
+</head>
+<body>
+    <!-- Portal Cookie Consent & Navigation Noise (must be stripped by HTMLParser) -->
+    <div id="cookie-consent-banner" class="cookie-banner" role="banner">
+        We use functional and analytics cookies on the FinTech Compliance Portal. Accept All | Reject Non-Essential.
+    </div>
+    <nav class="top-nav" role="navigation">
+        <a href="/home">Portal Home</a> &raquo; <a href="/standards">DocAI Standards</a> &raquo; <span>Active Specification</span>
+    </nav>
+    <div class="breadcrumb">Home / Regulatory &amp; Engineering Wiki / v2024</div>
+    <aside class="sidebar-toc" role="complementary">
+        <h4>Related Portal Links</h4>
+        <ul><li>Download PDF Mirror</li><li>Subscribe to Regulatory Alerts</li><li>Contact MLRO Desk</li></ul>
+    </aside>
+    <script>window.__PORTAL_TELEMETRY__ = {trackPageView: true, build: "2024.11"};</script>
+    <style>.cookie-banner { display:block; background:#111; }</style>
+    <header>
+        <h1>KYB Corporate Compliance Standard: Multi-Tier UBO Calculation, EDR Verification and Trust Structures</h1>
+        <div class="metadata">
+            <span class="type">Type: policy</span>
+            <span class="date">Date: 2024-03-27</span>
+        </div>
+    </header>
+    <main>
+        
+        <section>
+            <h2>1. Direct vs Indirect Ownership Thresholds (&gt;= 25% Rule)</h2>
+            <p>When onboarding a legal entity (Know Your Business — KYB), compliance analysts must reconstruct the complete ownership graph up to natural persons who qualify as Ultimate Beneficial Owners (Кінцеві бенефіціарні власники — КБВ / UBO).</p>
+            <p>Under Ukrainian AML Law No. 361-IX and FATF Recommendation 24, a natural person is a UBO if they exercise decisive influence (`вирішальний вплив`) over the entity, including direct or indirect ownership of **25% or more** of charter capital or voting rights. Indirect ownership across holding chains is calculated multiplicatively unless an intermediate parent exercises &gt; 50% majority control, in which case full control propagates down the chain; e.g., Person A owning 60% of Holding X which owns 30% of Client Y exercises decisive control over Holding X and thus controls the 30% block (&gt;= 25%) in Client Y.</p>
+            <table><thead><tr><th>Entity Structure Type</th><th>Required Registry Source</th><th>Max Extract Age</th><th>Fallback When No &gt;=25% Owner</th></tr></thead><tbody><tr><td>Ukrainian LLC / JSC (ТОВ / АТ)</td><td>ЄДР (Unified State Register API)</td><td>Real-time API (&lt;= 24h)</td><td>Identify Senior Managing Official (CEO)</td></tr><tr><td>EU / UK Holding Subsidiary</td><td>BORIS / Companies House PSC + Apostille</td><td>&lt;= 30 calendar days</td><td>Board of Directors + Senior Executive</td></tr><tr><td>Discretionary Trust / Foundation</td><td>Trust Deed + Protector/Trustee Roster</td><td>&lt;= 30 calendar days</td><td>Settlor + All Trustees + Protector + Beneficiaries</td></tr></tbody></table>
+        </section>
+        <section>
+            <h2>2. Mandatory Discrepancy Reporting to Ministry of Justice</h2>
+            <p>Financial institutions may never rely solely on applicant-submitted ownership charts. The KYB engine queries the Ukrainian Unified State Register (ЄДР) via signed API and compares declared UBOs against corporate charter documents, shareholder registers, and foreign commercial registries.</p>
+            <p>If the SPFM discovers an inconsistency or incompleteness between actual UBO ownership established during CDD/EDD and the official record in ЄДР, the institution is legally obligated to flag the discrepancy, notify the state registrar / Ministry of Justice of Ukraine via the official electronic discrepancy portal, and elevate the corporate client&#x27;s risk tier until resolved.</p>
+        </section>
+        <section>
+            <h2>3. Complex Offshore Layers, Nominee Shareholders and Trusts</h2>
+            <p>Corporate structures involving more than 3 cross-border holding layers without clear economic rationale, bearer shares (strictly prohibited for onboarding), or undisclosed nominee directors trigger mandatory Enhanced Due Diligence (EDD). For foreign trusts, foundations, or fiducie arrangements, every natural person acting as settlor (засновник), trustee (довірчий власник), protector (протектор), and beneficiary (або клас вигодоодержувачів) must undergo individual KYC identity verification and sanctions/PEP screening regardless of percentage thresholds.</p>
+        </section>
+    </main>
+    <footer role="contentinfo">
+        Copyright 2024 FinTech Compliance Portal. Uncontrolled web mirror — verify against master Gazette.
+    </footer>
+</body>
+</html>

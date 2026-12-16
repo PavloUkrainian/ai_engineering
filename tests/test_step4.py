@@ -47,8 +47,33 @@ class TestStep4Evals(unittest.TestCase):
                 self.assertIn("key_facts", item)
 
     def test_citation_scorer(self):
-        """Перевірка детермінованого оцінювача цитувань джерел."""
-        # 1. Точний збіг цитувань
+        """Перевірка детермінованого оцінювача цитувань за точним chunk_id та fallback-джерелами."""
+        # 1. Точний збіг за chunk_id (основний режим)
+        resp_cid = RAGResponse(
+            query="test",
+            answer="Answer [icao_doc9303_p3_td1_ch002]",
+            citations=[Citation(doc_title="ICAO Doc 9303 Part 3", section_title="MRZ Structure", chunk_id="icao_doc9303_p3_td1_ch002")],
+            cited_chunk_ids=["icao_doc9303_p3_td1_ch002"],
+            retrieved_chunk_ids=["icao_doc9303_p3_td1_ch002"],
+        )
+        self.assertEqual(
+            CitationScorer.score(resp_cid, ["ICAO Doc 9303 Part 3"], False, expected_chunk_ids=["icao_doc9303_p3_td1_ch002"]),
+            1.0,
+        )
+        # Невірний або галюцинований chunk_id не проходить навіть якщо слова назви документа схожі!
+        resp_wrong_cid = RAGResponse(
+            query="test",
+            answer="Answer [icao_doc9303_p3_td1_ch999]",
+            citations=[Citation(doc_title="ICAO Doc 9303 Part 3", section_title="MRZ Structure", chunk_id="icao_doc9303_p3_td1_ch999")],
+            cited_chunk_ids=["icao_doc9303_p3_td1_ch999"],
+            retrieved_chunk_ids=["icao_doc9303_p3_td1_ch002"],
+        )
+        self.assertEqual(
+            CitationScorer.score(resp_wrong_cid, ["ICAO Doc 9303 Part 3"], False, expected_chunk_ids=["icao_doc9303_p3_td1_ch002"]),
+            0.0,
+        )
+
+        # 2. Legacy fallback (коли expected_chunk_ids не передано)
         resp_correct = RAGResponse(
             query="test",
             answer="Answer text",
@@ -57,7 +82,6 @@ class TestStep4Evals(unittest.TestCase):
         score_1 = CitationScorer.score(resp_correct, ["ICAO Doc 9303 Part 3", "MRZ Structure"], False)
         self.assertEqual(score_1, 1.0)
 
-        # 2. Відсутність очікуваних джерел
         resp_wrong = RAGResponse(
             query="test",
             answer="Answer text",
@@ -104,46 +128,68 @@ class TestStep4Evals(unittest.TestCase):
         resp_ref = RAGResponse(query="test", answer="Не знаю", is_refusal=True)
         self.assertEqual(FaithfulnessScorer.score(resp_ref, "Будь-який контекст"), 1.0)
 
-        # 2. Обґрунтована відповідь з цитатою та числами з контексту
-        context = "Згідно з ICAO 9303 Part 3, роздільна здатність має бути 300 DPI."
+        # 2. Обґрунтована відповідь з точним chunk_id та числами з контексту
+        context = "[ДЖЕРЕЛО 1 | CHUNK_ID: icao_doc9303_p3_td1_ch001]:\nchunk_id: icao_doc9303_p3_td1_ch001\nДокумент: ICAO Doc 9303 Part 3\nЗміст:\nРоздільна здатність має бути 300 DPI."
         resp_grounded = RAGResponse(
             query="test",
-            answer="Мінімальна роздільна здатність 300 DPI [ICAO Doc 9303 Part 3, Scope].",
-            citations=[Citation(doc_title="ICAO Doc 9303 Part 3", section_title="Scope")]
+            answer="Мінімальна роздільна здатність 300 DPI [icao_doc9303_p3_td1_ch001].",
+            citations=[Citation(doc_title="ICAO Doc 9303 Part 3", section_title="Scope", chunk_id="icao_doc9303_p3_td1_ch001")],
+            retrieved_chunk_ids=["icao_doc9303_p3_td1_ch001"],
         )
         score = FaithfulnessScorer.score(resp_grounded, context)
-        self.assertGreaterEqual(score, 0.8, "Faithfulness для заземленої відповіді має бути >= 0.8")
+        self.assertGreaterEqual(score, 0.9, "Faithfulness для заземленої за chunk_id відповіді має бути >= 0.9")
 
-        # 3. Порожня відповідь
+        # 3. Галюцинований chunk_id (відсутній у контексті) має знижувати faithfulness, навіть якщо назва документа має спільні слова
+        resp_bad_cid = RAGResponse(
+            query="test",
+            answer="Мінімальна роздільна здатність 300 DPI [icao_doc9303_p3_td1_ch999].",
+            citations=[Citation(doc_title="ICAO Doc 9303 Part 3", section_title="Scope", chunk_id="icao_doc9303_p3_td1_ch999")],
+            retrieved_chunk_ids=["icao_doc9303_p3_td1_ch001"],
+        )
+        self.assertLess(FaithfulnessScorer.score(resp_bad_cid, context), 0.6)
+
+        # 4. Порожня відповідь
         resp_empty = RAGResponse(query="test", answer="")
         self.assertEqual(FaithfulnessScorer.score(resp_empty, context), 0.0)
 
-        # 4. Перевірка, що число "7" не збігається з "2017" у контексті (захист від false positive)
-        ctx_2017 = "Документ ICAO Doc 9303 прийнято у 2017 році."
+        # 5. Перевірка, що число "7" не збігається з "2017" у контексті (захист від false positive)
+        ctx_2017 = "chunk_id: icao_doc9303_ch000\nДокумент ICAO Doc 9303 прийнято у 2017 році."
         resp_hallucinated_num = RAGResponse(
             query="test",
-            answer="Ваговий коефіцієнт становить 7 [ICAO Doc 9303, Section 1].",
-            citations=[Citation(doc_title="ICAO Doc 9303", section_title="Section 1")]
+            answer="Ваговий коефіцієнт становить 7 [icao_doc9303_ch000].",
+            citations=[Citation(doc_title="ICAO Doc 9303", section_title="Section 1", chunk_id="icao_doc9303_ch000")],
+            retrieved_chunk_ids=["icao_doc9303_ch000"],
         )
         score_hallucinated = FaithfulnessScorer.score(resp_hallucinated_num, ctx_2017)
         self.assertLess(score_hallucinated, 1.0, "Число 7 не повинно зараховуватись як заземлене через '2017'")
 
     def test_judge_calibration_file_and_metrics(self):
-        """Перевірка вибірки для калібрування LLM-as-a-Judge (>= 10 зразків)."""
+        """Перевірка вибірки для калібрування LLM-as-a-Judge (>= 15 реальних відповідей системи + порівняння v1 -> v2)."""
         calib_path = Path("evals/calibration_sample.json")
         self.assertTrue(calib_path.exists(), "calibration_sample.json має існувати")
 
         with open(calib_path, "r", encoding="utf-8") as f:
             samples = json.load(f)
 
-        self.assertGreaterEqual(len(samples), 10, "Вибірка для калібрування має містити щонайменше 10 зразків")
+        self.assertGreaterEqual(len(samples), 15, "Вибірка для калібрування має містити щонайменше 15 реальних відповідей")
         for s in samples:
             self.assertIn("id", s)
             self.assertIn("question", s)
             self.assertIn("ground_truth", s)
             self.assertIn("candidate_answer", s)
             self.assertIn("human_correctness_score", s)
+            self.assertTrue(s.get("is_real_system_output"), "Кожен зразок має бути реальною відповіддю системи")
             self.assertTrue(0.0 <= s["human_correctness_score"] <= 1.0)
+
+        # Перевірка A/B калібрування судді (v1 до калібрування vs v2 після калібрування) в офлайн-режимі
+        mock_judge = LLMJudge(llm_client=MockFallbackClient(model_name="mock-judge"))
+        calib_report = mock_judge.run_calibration(calib_path, compare_before_after=True)
+        self.assertIn("before_calibration_v1", calib_report)
+        self.assertIn("calibration_delta", calib_report)
+        self.assertGreater(
+            calib_report["agreement_rate_percent"],
+            calib_report["before_calibration_v1"]["agreement_rate_percent"],
+        )
 
     def test_quality_gate_thresholds(self):
         """Перевірка наявності коректних числових порогів для CI."""

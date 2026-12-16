@@ -29,9 +29,9 @@ def run_step1():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Перевірка або створення корпусу документів
-    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 39:
-        logger.info("📁 Створення корпусу документів...")
+    # 1. Перевірка або створення корпусу документів (48 унікальних + 3 дублікати = 51 файл)
+    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 51:
+        logger.info("📁 Створення/оновлення корпусу документів із edge-кейсами...")
         build_corpus()
     else:
         logger.info(f"📁 Використовуємо наявний корпус у {CORPUS_DIR}")
@@ -45,7 +45,9 @@ def run_step1():
     duplicates = [m for m in manifest if m["is_duplicate"]]
     logger.info(f"🔍 Виявлено дублікатів: {len(duplicates)}")
     for d in duplicates:
-        logger.info(f"   -> Дублікат: {d['doc_id']} (ідентичний до {d['duplicate_of']})")
+        dtype = d.get("duplicate_type", "exact")
+        sim = d.get("similarity_score", 1.0)
+        logger.info(f"   -> Дублікат [{dtype}, sim={sim}]: {d['doc_id']} (оригінал: {d['duplicate_of']})")
 
     # Збереження маніфесту
     manifest_path = DATA_DIR / "manifest.json"

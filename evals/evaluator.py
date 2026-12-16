@@ -59,6 +59,7 @@ class Evaluator:
             is_unanswerable = item.get("is_unanswerable", False)
             expected_answer = item["expected_answer"]
             expected_sources = item.get("expected_sources", [])
+            expected_chunk_ids = item.get("expected_chunk_ids", [])
             key_facts = item.get("key_facts", [])
 
             logger.info(f"[{i}/{len(testset)}] Тестування {q_id} ({item.get('type')})...")
@@ -77,8 +78,13 @@ class Evaluator:
             # 2. Отримання контексту для оцінки Faithfulness
             context_text = rag_resp.context_text or ("\n".join(rag_resp.sources_used) + " " + rag_resp.answer)
 
-            # 3. Детерміновані скори
-            s_cit = CitationScorer.score(rag_resp, expected_sources, is_unanswerable)
+            # 3. Детерміновані скори (цитування перевіряється строго за chunk_id!)
+            s_cit = CitationScorer.score(
+                rag_resp,
+                expected_sources,
+                is_unanswerable,
+                expected_chunk_ids=expected_chunk_ids,
+            )
             s_facts = KeyFactsScorer.score(rag_resp, key_facts, is_unanswerable)
             s_refusal = RefusalScorer.score(rag_resp, is_unanswerable)
             s_faith = FaithfulnessScorer.score(rag_resp, context_text)
@@ -105,6 +111,9 @@ class Evaluator:
                 "actual_answer": rag_resp.answer,
                 "is_unanswerable": is_unanswerable,
                 "is_refusal": rag_resp.is_refusal,
+                "cited_chunk_ids": rag_resp.cited_chunk_ids,
+                "retrieved_chunk_ids": rag_resp.retrieved_chunk_ids,
+                "expected_chunk_ids": expected_chunk_ids,
                 "citations": [c.to_dict() for c in rag_resp.citations],
                 "scores": {
                     "citation_accuracy": round(s_cit, 3),

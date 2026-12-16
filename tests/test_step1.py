@@ -75,21 +75,47 @@ class TestStep1Pipeline(unittest.TestCase):
         self.assertEqual(len(doc.content_hash), 64)
 
     def test_ingestion_pipeline_deduplication(self):
-        """Перевірка дедуплікації через контент-хеш SHA-256."""
+        """Перевірка дворівневої дедуплікації (канонічний SHA-256 + Near-Duplicate Shingle Jaccard)."""
         pipeline = IngestionPipeline(CORPUS_DIR)
         unique_docs, manifest = pipeline.run()
 
-        # Має бути >= 30 унікальних документів
-        self.assertGreaterEqual(len(unique_docs), 30)
+        # Має бути >= 45 унікальних документів (включно з 10+ розгорнутими edge-case документами)
+        self.assertGreaterEqual(len(unique_docs), 45)
 
-        # Перевірка наявності хоча б одного виявленого дубліката
+        # Перевірка наявності всіх 3 типів виявлених дублікатів (exact MD, cross-format HTML mirror, near-duplicate MD)
         duplicates = [m for m in manifest if m["is_duplicate"]]
-        self.assertGreaterEqual(len(duplicates), 1)
+        self.assertGreaterEqual(len(duplicates), 3)
+        dup_types = {d.get("duplicate_type") for d in duplicates}
+        self.assertIn("exact_canonical_sha256", dup_types)
+        self.assertIn("near_duplicate_shingles", dup_types)
 
-        # Перевірка що дублікат не включено до unique_docs
+        # Перевірка що жоден дублікат не включено до unique_docs
         dup_ids = {d["doc_id"] for d in duplicates}
         for u in unique_docs:
             self.assertNotIn(u.doc_id, dup_ids)
+
+    def test_multipage_pdf_and_noisy_html_edge_cases(self):
+        """Перевірка очищення повторюваних колонтитулів багатосторінкового PDF, YAML-Markdown та шумового HTML."""
+        pdf_edge = CORPUS_DIR / "icao_doc9303_part11_pki_security_architecture.pdf"
+        doc_pdf = PDFParser.parse(pdf_edge)
+        self.assertGreaterEqual(len(doc_pdf.sections), 3)
+        self.assertNotIn("Page 1 of 3", doc_pdf.clean_text)
+        self.assertNotIn("UNCONTROLLED PRINT COPY", doc_pdf.clean_text)
+        self.assertIn("cryptographically", doc_pdf.clean_text)  # склеєно "cryptographi-\ncally"
+        self.assertIn("finding", doc_pdf.clean_text)            # замінено лігатуру "\ufb01nding"
+
+        html_edge = CORPUS_DIR / "docai_deepfake_injection_camera_security.html"
+        doc_html = HTMLParser.parse(html_edge)
+        self.assertNotIn("Accept All", doc_html.clean_text)
+        self.assertNotIn("Related Portal Links", doc_html.clean_text)
+        self.assertNotIn("__PORTAL_TELEMETRY__", doc_html.clean_text)
+        self.assertIn("Chroma-Reflection", doc_html.clean_text)
+
+        md_edge = CORPUS_DIR / "fintech_incident_response_pii_breach_playbook.md"
+        doc_md = MarkdownParser.parse(md_edge)
+        self.assertEqual(doc_md.doc_type, "policy")
+        self.assertEqual(doc_md.version_date, "2024-09-12")
+        self.assertGreaterEqual(len(doc_md.sections), 3)
 
     def test_structure_aware_chunker_metadata(self):
         """Перевірка повноти метаданих кожного згенерованого чанка."""

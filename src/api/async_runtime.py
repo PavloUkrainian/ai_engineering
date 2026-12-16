@@ -249,7 +249,7 @@ class AsyncHybridRetriever:
         if not chunks_path.exists():
             run_step1()
         chunks = load_chunks()
-        if len(chunks) < 80:
+        if len(chunks) < 110:
             from src.build_corpus import build_corpus
 
             build_corpus()
