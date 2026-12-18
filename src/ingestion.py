@@ -84,12 +84,15 @@ class TextCleaner:
         "\ufb02": "fl",
         "\ufb03": "ffi",
         "\ufb04": "ffl",
-        "\u00ad": "",   # soft hyphen
-        "\u200b": "",   # zero-width space
+        "\uf0b7": "- ",  # Microsoft Word Symbol Private Use bullet (FinCEN / government PDFs)
+        "\uf0a7": "§",   # Word Symbol section sign
+        "\u2022": "- ",  # Standard bullet
+        "\u00ad": "",    # soft hyphen
+        "\u200b": "",    # zero-width space
         "\u200c": "",
         "\u200d": "",
-        "\ufeff": "",   # BOM
-        "\u00a0": " ",  # NBSP
+        "\ufeff": "",    # BOM
+        "\u00a0": " ",   # NBSP
     }
 
     @classmethod
@@ -97,18 +100,21 @@ class TextCleaner:
         if not text:
             return ""
 
-        # 1. Заміна типографських лігатур PDF, soft-hyphens та керуючих символів
+        # 1. Заміна типографських лігатур PDF, PUA-булітів MS Word, soft-hyphens та керуючих символів
         for src, dst in cls.LIGATURE_MAP.items():
             text = text.replace(src, dst)
         text = text.replace("\r\n", "\n").replace("\r", "\n")
 
-        # 2. Видалення типових повторюваних колонтитулів, водяних знаків і номерів сторінок
+        # 2. Видалення номерів сторінок (включно з окремими рядками-цифрами на межі сторінок, римськими цифрами (v)/(vi), Page X of Y)
         text = re.sub(
             r'(?im)^\s*(?:page|сторінка|стор\.)\s+\d+(?:\s*(?:of|з|із|/)\s*\d+)?\s*$',
             '',
             text,
         )
         text = re.sub(r'(?m)^\s*-\s*\d+\s*-\s*$', '', text)
+        text = re.sub(r'(?m)^\s*\([ivxlcdmIVXLCDM]{1,6}\)\s*$', '', text)
+        # Видалення рядків Table of Contents з пунктирними лідерами ("1. SCOPE ................. 1")
+        text = re.sub(r'(?m)^.*(?:\.\s*){5,}\s*[A-Za-z0-9\-\(\)]+\s*$', '', text)
         text = re.sub(
             r'(?im)^\s*(?:CONFIDENTIAL|INTERNAL COMPLIANCE COPY|OFFICIAL REGULATORY GAZETTE|UNCONTROLLED PRINT COPY)\s*(?:\|.*)?$',
             '',
@@ -262,13 +268,19 @@ class MarkdownParser:
 
 
 class HTMLParser:
-    """Парсер документів у форматі HTML (.html), стійкий до портального шуму (банери, nav, aside, коментарі, таблиці)."""
+    """
+    Парсер документів у форматі HTML (.html), стійкий до «дикої» верстки реальних сторонніх сайтів
+    (NIST, GDPR-info, портальні сторінки) та портального шуму:
+    - видалення скриптів, стилів, навігації, футерів, коментарів;
+    - евристичне відсікання блоків із надмірною щільністю посилань (link-density boilerplate filtering: Table of Contents / меню);
+    - підтримка як семантичних `<section>`, так і плоского потоку заголовків `<h2>/<h3>` у реальних веб-документах.
+    """
 
     NOISE_SELECTORS = [
         "script", "style", "nav", "footer", "aside", "noscript", "iframe", "svg", "form", "button"
     ]
     NOISE_CLASS_PATTERNS = re.compile(
-        r'(?:cookie|banner|breadcrumb|sidebar|toc-widget|share-bar|print-only|ads|newsletter|modal|popup)',
+        r'(?:cookie|banner|breadcrumb|sidebar|toc-widget|table-of-contents|share-bar|print-only|ads|newsletter|modal|popup|menu|pagination)',
         re.IGNORECASE,
     )
 
@@ -285,12 +297,25 @@ class HTMLParser:
                 rows_out.append(" | ".join(cells))
         return "\n".join(rows_out)
 
+    @staticmethod
+    def _is_high_link_density_boilerplate(tag) -> bool:
+        """Універсальний детектор навігаційних/TOC блоків сторонніх сайтів за часткою тексту всередині <a>."""
+        if tag.name not in ("div", "ul", "ol"):
+            return False
+        links = tag.find_all("a")
+        if len(links) < 6:
+            return False
+        total_text_len = len(tag.get_text(" ", strip=True))
+        if total_text_len == 0 or total_text_len > 6000:
+            return False
+        link_text_len = sum(len(a.get_text(" ", strip=True)) for a in links)
+        return (link_text_len / max(1, total_text_len)) >= 0.78
+
     @classmethod
     def _extract_section_content(cls, container) -> str:
         """Витягує чистий текст секції зі збереженням списків, таблиць та визначень без дублювання вкладених тегів."""
         parts: List[str] = []
         for elem in container.find_all(["p", "li", "table", "dl", "blockquote", "pre"], recursive=True):
-            # Уникаємо дублювання <p> або <li>, якщо вони всередині <table> чи іншого списку
             if elem.name != "table" and elem.find_parent("table") is not None:
                 continue
             if elem.name == "p" and elem.find_parent(["li", "blockquote"]) is not None:
@@ -320,18 +345,71 @@ class HTMLParser:
         return TextCleaner.clean("\n".join(parts))
 
     @classmethod
+    def _extract_sections_by_headings_flow(cls, root_node, doc_title: str) -> List[DocumentSection]:
+        """Універсальна сегментація «дикого» HTML за потоком заголовків h2/h3 (NIST SP 800-63B, GDPR-info, EUR-Lex)."""
+        sections: List[DocumentSection] = []
+        cur_title = doc_title or "Основний зміст"
+        cur_parts: List[str] = []
+        skip_section = False
+
+        noise_heading_re = re.compile(r'^(?:table of contents|contents|logo|cta|navigation|search|share)$', re.I)
+
+        def flush():
+            nonlocal cur_parts
+            if cur_parts and not skip_section:
+                sec_txt = TextCleaner.clean("\n".join(cur_parts))
+                if sec_txt and len(sec_txt) >= 25:
+                    sections.append(DocumentSection(title=cur_title, text=sec_txt))
+            cur_parts = []
+
+        for elem in root_node.find_all(["h2", "h3", "p", "li", "table", "blockquote", "pre"], recursive=True):
+            if elem.name not in ("h2", "h3", "table") and elem.find_parent("table") is not None:
+                continue
+            if elem.name == "p" and elem.find_parent(["li", "blockquote"]) is not None:
+                continue
+
+            if elem.name in ("h2", "h3"):
+                h_txt = re.sub(r'\s+', ' ', elem.get_text(" ", strip=True)).strip()
+                if not h_txt:
+                    continue
+                flush()
+                cur_title = h_txt
+                skip_section = bool(noise_heading_re.match(h_txt))
+                continue
+
+            if skip_section:
+                continue
+
+            if elem.name == "table":
+                t_md = cls._table_to_markdown(elem)
+                if t_md:
+                    cur_parts.append(t_md)
+            elif elem.name == "li":
+                li_t = elem.get_text(" ", strip=True)
+                if li_t:
+                    cur_parts.append(f"- {li_t}")
+            else:
+                p_t = elem.get_text(" ", strip=True)
+                if p_t:
+                    cur_parts.append(p_t)
+
+        flush()
+        return sections
+
+    @classmethod
     def parse(cls, filepath: Path) -> IngestedDocument:
-        raw_text = filepath.read_text(encoding="utf-8")
+        raw_text = filepath.read_text(encoding="utf-8", errors="replace")
         soup = BeautifulSoup(raw_text, "html.parser")
 
         # 1. Видалення HTML-коментарів
         for comment in soup.find_all(string=lambda t: isinstance(t, Comment)):
             comment.extract()
 
-        # 2. Видалення шумових тегів та портальних віджетів (cookie banners, breadcrumbs, sidebars)
+        # 2. Видалення шумових тегів
         for tag in soup(cls.NOISE_SELECTORS):
             tag.decompose()
 
+        # 3. Видалення портальних віджетів та навігаційних списків за класами/ролями та link-density
         for tag in list(soup.find_all(True)):
             if tag.attrs is None:
                 continue
@@ -342,9 +420,9 @@ class HTMLParser:
                 cls.NOISE_CLASS_PATTERNS.search(cls_attr)
                 or cls.NOISE_CLASS_PATTERNS.search(id_attr)
                 or role_attr.lower() in ("navigation", "banner", "complementary", "contentinfo")
+                or cls._is_high_link_density_boilerplate(tag)
             ):
-                # Не видаляємо <header>, якщо в ньому єдиний <h1> документа
-                if tag.name == "header" and tag.find("h1"):
+                if tag.name in ("header", "div") and tag.find("h1"):
                     continue
                 tag.decompose()
 
@@ -352,27 +430,43 @@ class HTMLParser:
         h1_tag = soup.find("h1")
         if soup.title and soup.title.string:
             raw_title = soup.title.string.strip()
-            # Очищення портальних суфіксів типу " | FinTech Portal"
-            title = re.sub(r'\s*\|\s*(?:FinTech Compliance Portal|DocAI Wiki|Official Registry).*$', '', raw_title, flags=re.I).strip()
+            title = re.sub(
+                r'\s*(?:\||–|-)\s*(?:FinTech Compliance Portal|DocAI Wiki|Official Registry|General Data Protection Regulation \(GDPR\)).*$',
+                '',
+                raw_title,
+                flags=re.I,
+            ).strip()
         elif h1_tag:
             title = h1_tag.get_text(" ", strip=True)
 
         meta_type = soup.find("meta", attrs={"name": "doc-type"})
-        doc_type = meta_type["content"].strip() if meta_type and meta_type.get("content") else "document"
+        if meta_type and meta_type.get("content"):
+            doc_type = meta_type["content"].strip()
+        elif "gdpr" in filepath.stem.lower() or "regulation" in title.lower():
+            doc_type = "regulation"
+        elif "nist" in filepath.stem.lower() or "rfc" in filepath.stem.lower() or "standard" in title.lower():
+            doc_type = "standard"
+        else:
+            doc_type = "document"
 
-        meta_date = soup.find("meta", attrs={"name": "version-date"})
-        version_date = meta_date["content"].strip() if meta_date and meta_date.get("content") else "unknown"
+        meta_date = (
+            soup.find("meta", attrs={"name": "version-date"})
+            or soup.find("meta", attrs={"property": "article:modified_time"})
+            or soup.find("meta", attrs={"name": "dcterms.issued"})
+        )
+        if meta_date and meta_date.get("content"):
+            version_date = meta_date["content"].strip()[:10]
+        else:
+            head_txt = soup.get_text(" ", strip=True)[:1500]
+            m_iso = re.search(r'\b(20[12]\d-[01]\d-[0-3]\d)\b', head_txt)
+            m_year = re.search(r'\b(201[6-9]|202[0-6])\b', head_txt)
+            version_date = m_iso.group(1) if m_iso else (f"{m_year.group(1)}-01-01" if m_year else "unknown")
 
         sections: List[DocumentSection] = []
-        html_sections = soup.find_all(["section", "article"])
-        # Відфільтровуємо зовнішні обгортки <article>, які містять внутрішні <section>
-        leaf_sections = [
-            s for s in html_sections
-            if not s.find(["section", "article"])
-        ]
+        explicit_sections = [s for s in soup.find_all("section") if not s.find("section")]
 
-        if leaf_sections:
-            for s in leaf_sections:
+        if len(explicit_sections) >= 2:
+            for s in explicit_sections:
                 h = s.find(["h2", "h3", "h4"])
                 sec_title = h.get_text(" ", strip=True) if h else "Розділ"
                 if h:
@@ -381,24 +475,11 @@ class HTMLParser:
                 if sec_text:
                     sections.append(DocumentSection(title=sec_title, text=sec_text))
         else:
-            h2_tags = soup.find_all(["h2", "h3"])
-            if h2_tags:
-                for idx, h_tag in enumerate(h2_tags):
-                    sec_title = h_tag.get_text(" ", strip=True)
-                    text_parts = []
-                    curr = h_tag.next_sibling
-                    while curr and getattr(curr, "name", None) not in ("h2", "h3"):
-                        if getattr(curr, "name", None) == "table":
-                            text_parts.append(cls._table_to_markdown(curr))
-                        elif getattr(curr, "name", None) in ("p", "ul", "ol", "dl", "div", "blockquote"):
-                            text_parts.append(curr.get_text(" ", strip=True))
-                        curr = curr.next_sibling
-                    sec_text = TextCleaner.clean("\n".join(p for p in text_parts if p))
-                    if sec_text:
-                        sections.append(DocumentSection(title=sec_title, text=sec_text))
-            else:
-                body_text = TextCleaner.clean(soup.get_text(" "))
-                sections.append(DocumentSection(title="Основний текст", text=body_text))
+            root_container = soup.find("main") or soup.find("article") or soup.body or soup
+            sections = cls._extract_sections_by_headings_flow(root_container, title)
+            if not sections:
+                body_text = TextCleaner.clean(root_container.get_text(" "))
+                sections.append(DocumentSection(title=title, text=body_text))
 
         combined_text = "\n\n".join([f"{s.title}:\n{s.text}" for s in sections])
         canonical = TextCleaner.canonical_fingerprint_text(combined_text)
@@ -421,11 +502,25 @@ class HTMLParser:
 
 
 class PDFParser:
-    """Парсер багатосторінкових документів PDF (.pdf) із фільтрацією повторюваних колонтитулів та відновленням секцій."""
+    """
+    Парсер багатосторінкових документів PDF (.pdf), адаптований як під внутрішні документи,
+    так і під справжні офіційні публікації сторонніх регуляторів (ICAO Doc 9303, FinCEN CDD Rule FAQs):
+    - вилучення метаданих із PDF Dictionary (`/Title`, `/ModDate`, `/CreationDate`) та титульних аркушів;
+    - автоматичний пропуск сторінок змісту (`TABLE OF CONTENTS` / `CONTENTS` з пунктирними лідерами);
+    - фільтрація повторюваних колонтитулів і окремих номерів сторінок;
+    - розпізнавання різноманітних схем заголовків (`1. SCOPE`, `3.2.1 ...`, `Question 1: ...`, `Section IV`, `Стаття 20`).
+    """
+
+    @staticmethod
+    def _is_toc_page(page_text: str) -> bool:
+        upper = page_text.upper()
+        dotted_lines = len(re.findall(r'(?:\.\s*){6,}\d+', page_text))
+        if ("CONTENTS" in upper or "ЗМІСТ" in upper) and dotted_lines >= 3:
+            return True
+        return dotted_lines >= 8
 
     @staticmethod
     def _strip_repeating_running_headers(raw_pages: List[str]) -> List[str]:
-        """Виявляє та видаляє повторювані колонтитули (перший/останній рядок, що дублюється на >= 2 сторінках)."""
         if len(raw_pages) < 2:
             return raw_pages
 
@@ -441,42 +536,61 @@ class PDFParser:
             if len(lines) > 2:
                 candidates.add(re.sub(r'\d+', '#', lines[1]))
             for c in candidates:
-                if len(c) >= 6:
+                if len(c) >= 4:
                     edge_counts[c] = edge_counts.get(c, 0) + 1
 
         repeating_patterns = {pat for pat, cnt in edge_counts.items() if cnt >= 2}
-        if not repeating_patterns:
-            return raw_pages
 
         cleaned_pages: List[str] = []
-        for p_idx, lines in enumerate(page_lines_list):
+        for lines in page_lines_list:
             filtered: List[str] = []
             for l_idx, ln in enumerate(lines):
-                norm = re.sub(r'\d+', '#', ln)
                 is_edge = l_idx in (0, 1, len(lines) - 1, len(lines) - 2)
+                if is_edge and re.fullmatch(r'(?:\d{1,4}|\d{1,2}-\d{1,3}|[ivxlcdmIVXLCDM]{1,6})', ln):
+                    continue
+                norm = re.sub(r'\d+', '#', ln)
                 if is_edge and norm in repeating_patterns:
                     continue
                 filtered.append(ln)
             cleaned_pages.append("\n".join(filtered))
         return cleaned_pages
 
+    @staticmethod
+    def _parse_pdf_metadata_date(meta: dict) -> Optional[str]:
+        for key in ("/ModDate", "/CreationDate"):
+            val = str(meta.get(key, "") or "")
+            m = re.search(r'D:(\d{4})(\d{2})(\d{2})', val)
+            if m:
+                return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        return None
+
     @classmethod
     def parse(cls, filepath: Path) -> IngestedDocument:
         reader = PdfReader(str(filepath))
+        pdf_meta = dict(reader.metadata or {})
         raw_pages = []
+        content_pages = []
         for page in reader.pages:
             t = page.extract_text()
-            if t:
+            if t and t.strip():
                 raw_pages.append(t)
+                if not cls._is_toc_page(t):
+                    content_pages.append(t)
+
+        if not content_pages:
+            content_pages = raw_pages
 
         raw_text = "\n\n".join(raw_pages)
-        stripped_pages = cls._strip_repeating_running_headers(raw_pages)
+        stripped_pages = cls._strip_repeating_running_headers(content_pages)
         clean_full = TextCleaner.clean("\n\n".join(stripped_pages))
 
         lines = [ln.strip() for ln in clean_full.split("\n") if ln.strip()]
         title = filepath.stem.replace("_", " ").title()
         doc_type = "standard"
-        version_date = "unknown"
+        version_date = cls._parse_pdf_metadata_date(pdf_meta) or "unknown"
+
+        if "fincen" in filepath.stem.lower() or "aml" in filepath.stem.lower() or "law" in filepath.stem.lower():
+            doc_type = "regulation"
 
         meta_line_idx = -1
         for idx, l in enumerate(lines[:10]):
@@ -493,28 +607,58 @@ class PDFParser:
         if meta_line_idx > 0:
             title = " ".join(lines[:meta_line_idx]).strip()
             body_start_idx = meta_line_idx + 1
-        elif lines:
-            title = lines[0].strip()
-            body_start_idx = 1
         else:
-            body_start_idx = 0
+            meta_title = str(pdf_meta.get("/Title", "") or "").strip()
+            subject_lines = [l for l in lines[:12] if l.lower().startswith(("subject:", "part ", "doc 9303"))]
+            if subject_lines:
+                idx0 = lines.index(subject_lines[0])
+                title_candidates = [lines[i] for i in range(idx0, min(len(lines), idx0 + 3)) if not lines[i].startswith("_")]
+                title = " — ".join(title_candidates).replace("Subject: ", "").strip()
+                body_start_idx = 0
+            elif meta_title and len(meta_title) >= 8:
+                title = meta_title
+                body_start_idx = 0
+            elif lines:
+                title = lines[0].strip()
+                body_start_idx = 1
+            else:
+                body_start_idx = 0
 
         sections: List[DocumentSection] = []
-        current_title = "Вступ"
+        current_title = "Front Matter & Overview" if body_start_idx == 0 else "Вступ"
         current_lines: List[str] = []
 
-        # Розпізнавання нумерованих розділів ("1. ...", "2.1 ...", "Section 3. ...", "Розділ IV. ...", "Стаття 12. ...")
         section_header_pattern = re.compile(
-            r'^(?:(?:\d+(?:\.\d+)?\.?)|(?:Section\s+[IVX0-9]+\.?)|(?:Розділ\s+[IVX0-9]+\.?)|(?:Стаття\s+\d+\.?)|(?:Annex\s+[A-Z0-9]+\.?))\s+'
-            r'[A-Za-zА-Яа-яЇїІіЄєҐґ0-9\s,\-\(\)/:&\'’№]+$'
+            r'^(?:'
+            r'(?:\d+\.\s+)'
+            r'|(?:\d+\.\d+(?:\.\d+)?\.?\s+)'
+            r'|(?:Question\s+\d+\s*:\s*)'
+            r'|(?:Section\s+[IVX0-9]+\.?\s+)'
+            r'|(?:Chapter\s+[IVX0-9]+\.?\s+)'
+            r'|(?:Part\s+[IVX0-9]+\.?\s+)'
+            r'|(?:Annex\s+[A-Z0-9]+\.?\s+)'
+            r'|(?:Appendix\s+[A-Z0-9]+\.?\s+)'
+            r'|(?:Розділ\s+[IVX0-9]+\.?\s+)'
+            r'|(?:Стаття\s+\d+\.?\s+)'
+            r')[A-ZА-ЯЇІЄҐ][A-Za-zА-Яа-яЇїІіЄєҐґ0-9\s,\-\(\)/:&\'’“”"№\?]+$'
         )
 
         for line in lines[body_start_idx:]:
             l_str = line.strip()
             if "Type:" in l_str and "Date:" in l_str:
                 continue
+            if re.fullmatch(r'_{5,}|-{5,}', l_str):
+                continue
 
-            if len(l_str) <= 115 and section_header_pattern.match(l_str) and not l_str.endswith("."):
+            is_question_hdr = l_str.startswith("Question ") and ":" in l_str and len(l_str) <= 125
+            is_std_hdr = (
+                len(l_str) <= 115
+                and bool(section_header_pattern.match(l_str))
+                and not l_str.endswith(".")
+                and not (re.match(r'^\d+\s+[A-Z]', l_str) and "," in l_str and not re.match(r'^\d+\.\s', l_str))
+            )
+
+            if is_question_hdr or is_std_hdr:
                 if current_lines:
                     sec_text = "\n".join(current_lines).strip()
                     if sec_text:
@@ -669,6 +813,7 @@ class IngestionPipeline:
                     )
                     unique_documents.append(doc)
 
+            is_external_real = doc.doc_id.startswith("real_")
             manifest_entry = {
                 "doc_id": doc.doc_id,
                 "title": doc.title,
@@ -676,6 +821,7 @@ class IngestionPipeline:
                 "doc_type": doc.doc_type,
                 "version_date": doc.version_date,
                 "source_file": doc.source_file,
+                "origin": "external_official_source" if is_external_real else "synthetic_domain_corpus",
                 "content_hash": doc.content_hash,
                 "raw_char_count": doc.raw_char_count,
                 "clean_char_count": doc.clean_char_count,

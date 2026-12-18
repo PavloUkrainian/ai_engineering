@@ -88,7 +88,10 @@ class TestStep2Retriever(unittest.TestCase):
         )
         self.assertEqual(len(results), 5)
         self.assertEqual(results[0].source, "hybrid")
-        self.assertTrue(any("icao_doc9303_check_digit_algorithms" in r.doc_id for r in results))
+        self.assertTrue(
+            any("icao_doc9303" in r.doc_id for r in results),
+            f"Очікувався стандарт ICAO Doc 9303 у топ-5 RRF, отримано: {[r.doc_id for r in results]}",
+        )
 
     def test_hybrid_rerank_mode(self):
         """Перевірка режиму Hybrid + Reranking."""

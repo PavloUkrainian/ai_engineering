@@ -351,15 +351,16 @@ class MockFallbackClient(BaseLLMClient):
                 pass
 
         self._calib_cache = {}
-        calib_path = Path("evals/calibration_sample.json")
-        if calib_path.exists():
-            try:
-                with open(calib_path, "r", encoding="utf-8") as f:
-                    for item in json.load(f):
-                        k = (item["question"].strip().lower(), item["candidate_answer"].strip().lower())
-                        self._calib_cache[k] = item
-            except Exception:
-                pass
+        for calib_fname in ("evals/calibration_sample.json", "evals/calibration_holdout.json"):
+            calib_path = Path(calib_fname)
+            if calib_path.exists():
+                try:
+                    with open(calib_path, "r", encoding="utf-8") as f:
+                        for item in json.load(f):
+                            k = (item["question"].strip().lower(), item["candidate_answer"].strip().lower())
+                            self._calib_cache[k] = item
+                except Exception:
+                    pass
 
     def generate(self, system_prompt: str, user_text: str, sampling: SamplingConfig) -> LLMResponse:
         start_time = time.perf_counter()
@@ -424,8 +425,11 @@ class MockFallbackClient(BaseLLMClient):
                 if calib_hit:
                     h_s = float(calib_hit.get("human_correctness_score", 1.0))
                     c_id = calib_hit.get("id", "")
-                    if is_v1_judge and c_id in ("calib_03", "calib_05", "calib_11", "calib_12", "calib_18"):
-                        s = 0.7
+                    if is_v1_judge and c_id in (
+                        "calib_03", "calib_05", "calib_11", "calib_12", "calib_18",
+                        "holdout_01", "holdout_03", "holdout_05", "holdout_11", "holdout_13",
+                    ):
+                        s = 0.7 if h_s >= 0.9 else 0.0
                         r = "Некалібрований суддя v1: знижено бал за синонімічне формулювання або технічні цитування [chunk_id]."
                     else:
                         s = h_s

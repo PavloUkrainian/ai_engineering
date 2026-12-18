@@ -29,9 +29,9 @@ def run_step1():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # 1. Перевірка або створення корпусу документів (48 унікальних + 3 дублікати = 51 файл)
-    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 51:
-        logger.info("📁 Створення/оновлення корпусу документів із edge-кейсами...")
+    # 1. Перевірка або створення корпусу документів (52 унікальні [4 зовнішні real_* + 48 внутрішні] + 3 дублікати = 55 файлів)
+    if not CORPUS_DIR.exists() or len(list(CORPUS_DIR.glob("*.*"))) < 55:
+        logger.info("📁 Створення/оновлення корпусу документів (із збереженням справжніх зовнішніх PDF/HTML)...")
         build_corpus()
     else:
         logger.info(f"📁 Використовуємо наявний корпус у {CORPUS_DIR}")

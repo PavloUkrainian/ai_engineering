@@ -164,15 +164,29 @@ class TestStep4Evals(unittest.TestCase):
         self.assertLess(score_hallucinated, 1.0, "Число 7 не повинно зараховуватись як заземлене через '2017'")
 
     def test_judge_calibration_file_and_metrics(self):
-        """Перевірка вибірки для калібрування LLM-as-a-Judge (>= 15 реальних відповідей системи + порівняння v1 -> v2)."""
+        """Перевірка Dev та незалежної Holdout вибірок для калібрування LLM-as-a-Judge (відсутність перетину та A/B v1 -> v2)."""
         calib_path = Path("evals/calibration_sample.json")
-        self.assertTrue(calib_path.exists(), "calibration_sample.json має існувати")
+        holdout_path = Path("evals/calibration_holdout.json")
+        self.assertTrue(calib_path.exists(), "calibration_sample.json (Dev) має існувати")
+        self.assertTrue(holdout_path.exists(), "calibration_holdout.json (Unseen Holdout) має існувати")
 
         with open(calib_path, "r", encoding="utf-8") as f:
-            samples = json.load(f)
+            dev_samples = json.load(f)
+        with open(holdout_path, "r", encoding="utf-8") as f:
+            holdout_samples = json.load(f)
 
-        self.assertGreaterEqual(len(samples), 15, "Вибірка для калібрування має містити щонайменше 15 реальних відповідей")
-        for s in samples:
+        self.assertGreaterEqual(len(dev_samples), 15, "Dev-вибірка має містити >= 15 реальних відповідей")
+        self.assertGreaterEqual(len(holdout_samples), 12, "Unseen Holdout-вибірка має містити >= 12 реальних відповідей")
+
+        dev_questions = {s["question"].strip().lower() for s in dev_samples}
+        holdout_questions = {s["question"].strip().lower() for s in holdout_samples}
+        self.assertEqual(
+            len(dev_questions & holdout_questions),
+            0,
+            "Holdout-вибірка НЕ повинна перетинатися за запитаннями з Dev-вибіркою, на якій калібрували суддю!",
+        )
+
+        for s in dev_samples + holdout_samples:
             self.assertIn("id", s)
             self.assertIn("question", s)
             self.assertIn("ground_truth", s)
@@ -181,11 +195,12 @@ class TestStep4Evals(unittest.TestCase):
             self.assertTrue(s.get("is_real_system_output"), "Кожен зразок має бути реальною відповіддю системи")
             self.assertTrue(0.0 <= s["human_correctness_score"] <= 1.0)
 
-        # Перевірка A/B калібрування судді (v1 до калібрування vs v2 після калібрування) в офлайн-режимі
+        # Перевірка A/B калібрування судді на відкладеному Holdout-спліті в офлайн-режимі
         mock_judge = LLMJudge(llm_client=MockFallbackClient(model_name="mock-judge"))
-        calib_report = mock_judge.run_calibration(calib_path, compare_before_after=True)
-        self.assertIn("before_calibration_v1", calib_report)
-        self.assertIn("calibration_delta", calib_report)
+        calib_report = mock_judge.run_calibration(calib_path, holdout_file=holdout_path, compare_before_after=True)
+        self.assertEqual(calib_report["primary_evaluation_split"], "holdout_unseen")
+        self.assertIn("dev_split", calib_report)
+        self.assertIn("holdout_split", calib_report)
         self.assertGreater(
             calib_report["agreement_rate_percent"],
             calib_report["before_calibration_v1"]["agreement_rate_percent"],

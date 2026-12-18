@@ -30,7 +30,12 @@
     "question": "Яка структура MRZ закордонного паспорта формату TD3?",
     "type": "factual",
     "expected_answer": "MRZ паспорта формату TD3 складається з двох рядків по 44 символи кожен (разом 88 символів).",
-    "expected_chunk_ids": ["icao_doc9303_p4_td3_passports_ch001"],
+    "expected_chunk_ids": [
+      "icao_doc9303_p4_td3_passports_ch001",
+      "real_icao_doc9303_p4_td3_ch029",
+      "real_icao_doc9303_p4_td3_ch030",
+      "real_icao_doc9303_p4_td3_ch031"
+    ],
     "expected_sources": [
       "ICAO Doc 9303 Part 4: Specifications for Machine Readable Passports (TD3 Size)",
       "2. MRZ Structure for Passports (TD3 2x44)"
@@ -315,6 +320,48 @@
       "2. Randomized Color-Flash Challenge (Chroma-Reflection Liveness)"
     ],
     "key_facts": ["45", "190"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q26_real_fincen_cdd_beneficial_owners",
+    "question": "Згідно з офіційним роз'ясненням FinCEN CDD Final Rule (Question 9), за якими двома критеріями (ownership prong та control prong) визначається бенефіціарний власник і скільки загалом бенефіціарних власників може мати юридична особа?",
+    "type": "factual",
+    "expected_answer": "За правилом FinCEN CDD (Question 9) бенефіціарний власник визначається за двома критеріями: 1) ownership prong — кожна фізична особа, яка прямо чи опосередковано володіє 25% або більше частки капіталу юридичної особи (від 0 до 4 осіб); 2) control prong — одна фізична особа зі значною відповідальністю за контроль і управління юридичною особою (наприклад, CEO, CFO, COO, президент). Загалом за цим визначенням юридична особа матиме від 1 до 5 бенефіціарних власників.",
+    "expected_chunk_ids": ["real_fincen_cdd_final_rule_faqs_ch009"],
+    "expected_sources": [
+      "Frequently Asked Questions Regarding Customer Due Diligence — Requirements for Financial Institutions",
+      "Question 9: Definition of beneficial owner"
+    ],
+    "key_facts": ["25%", "5"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q27_real_nist_sp800_63b_aal3_session",
+    "question": "Яка максимальна тривалість сесії без повторної автентифікації (у годинах) та який ліміт неактивності (у хвилинах) встановлені для рівня AAL3 у стандарті NIST Special Publication 800-63B?",
+    "type": "factual",
+    "expected_answer": "На рівні AAL3 згідно зі стандартом NIST SP 800-63B повторна автентифікація (reauthentication з використанням обох факторів) повинна проводитися щонайменше один раз на 12 годин незалежно від активності користувача, а також після будь-якого періоду неактивності тривалістю 15 хвилин або довше.",
+    "expected_chunk_ids": [
+      "real_nist_sp800_63b_digital_identity_ch024",
+      "real_nist_sp800_63b_digital_identity_ch073"
+    ],
+    "expected_sources": [
+      "NIST Special Publication 800-63B",
+      "4.3 Authenticator Assurance Level 3 (part 4)"
+    ],
+    "key_facts": ["12", "15"],
+    "is_unanswerable": false
+  },
+  {
+    "id": "q28_real_icao_p4_data_page_thickness",
+    "question": "Яка максимальна товщина сторінки даних паспорта (MRP Data Page Thickness, разом із ламінатом) у міліметрах та яке максимально допустиме коливання товщини в межах зони MRZ встановлені в офіційному документі ICAO Doc 9303 Part 4 (Section 2.5)?",
+    "type": "factual",
+    "expected_answer": "Згідно з розділом 2.5 офіційного стандарту ICAO Doc 9303 Part 4 максимальна товщина сторінки даних паспорта (включно з ламінатом) становить 0.90 мм (рекомендовано не менше 0.15 мм), а коливання товщини в межах машинозчитуваної зони (MRZ) не повинно перевищувати 0.10 мм.",
+    "expected_chunk_ids": ["real_icao_doc9303_p4_td3_ch008"],
+    "expected_sources": [
+      "Doc 9303 — Machine Readable Travel Documents — Part 4: Specifications for Machine Readable Passports (MRPs)",
+      "2.5 MRP Data Page Thickness"
+    ],
+    "key_facts": ["0.90", "0.10"],
     "is_unanswerable": false
   }
 ]

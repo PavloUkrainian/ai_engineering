@@ -117,6 +117,34 @@ class TestStep1Pipeline(unittest.TestCase):
         self.assertEqual(doc_md.version_date, "2024-09-12")
         self.assertGreaterEqual(len(doc_md.sections), 3)
 
+    def test_real_external_official_documents_parsing(self):
+        """Перевірка парсингу 4 справжніх офіційних зовнішніх документів (ICAO PDF, FinCEN PDF, NIST HTML, GDPR HTML)."""
+        fincen_pdf = CORPUS_DIR / "real_fincen_cdd_final_rule_faqs.pdf"
+        icao_pdf = CORPUS_DIR / "real_icao_doc9303_p4_td3.pdf"
+        nist_html = CORPUS_DIR / "real_nist_sp800_63b_digital_identity.html"
+        gdpr_html = CORPUS_DIR / "real_gdpr_art17_right_to_erasure.html"
+
+        for fp in (fincen_pdf, icao_pdf, nist_html, gdpr_html):
+            self.assertTrue(fp.exists(), f"Справжній зовнішній документ {fp} має бути присутній у корпусі")
+
+        doc_fincen = PDFParser.parse(fincen_pdf)
+        self.assertGreaterEqual(len(doc_fincen.sections), 20)
+        self.assertNotIn("\uf0b7", doc_fincen.clean_text)  # очищено MS Word PUA буліти
+        self.assertIn("25% or more", doc_fincen.clean_text)
+
+        doc_icao = PDFParser.parse(icao_pdf)
+        self.assertGreaterEqual(len(doc_icao.sections), 25)
+        self.assertNotIn("................", doc_icao.clean_text)  # відфільтровано сторінки Table of Contents
+        self.assertIn("0.90 mm", doc_icao.clean_text)
+
+        doc_nist = HTMLParser.parse(nist_html)
+        self.assertGreaterEqual(len(doc_nist.sections), 30)
+        self.assertTrue(any("Authenticator Assurance Level 3" in s.title for s in doc_nist.sections))
+
+        doc_gdpr = HTMLParser.parse(gdpr_html)
+        self.assertEqual(doc_gdpr.doc_type, "regulation")
+        self.assertIn("right to obtain from the controller the erasure", doc_gdpr.clean_text)
+
     def test_structure_aware_chunker_metadata(self):
         """Перевірка повноти метаданих кожного згенерованого чанка."""
         pipeline = IngestionPipeline(CORPUS_DIR)

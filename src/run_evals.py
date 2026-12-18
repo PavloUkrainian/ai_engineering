@@ -66,8 +66,26 @@ def run_evals(ci_mode: bool = False):
     with open(calib_out_path, "w", encoding="utf-8") as f:
         json.dump(calib_results, f, ensure_ascii=False, indent=2)
 
-    print(f"Зразків для калібрування (реальні відповіді RAG): {calib_results['samples_count']}")
-    if "before_calibration_v1" in calib_results:
+    print(
+        f"Спліт фінальної валідації: {calib_results.get('primary_evaluation_split', 'holdout_unseen')} "
+        f"(Dev={calib_results.get('dev_samples_count', calib_results['samples_count'])}, "
+        f"Unseen Holdout={calib_results.get('holdout_samples_count', 0)})"
+    )
+    if "dev_split" in calib_results and "holdout_split" in calib_results:
+        dv = calib_results["dev_split"]
+        ho = calib_results["holdout_split"]
+        d = calib_results["calibration_delta"]
+        print(
+            f"[DEV split, n={dv['samples_count']}]     judge_v1={dv['v1_before']['agreement_rate_percent']}% "
+            f"(MAE={dv['v1_before']['mean_absolute_error']}) -> judge_v2={dv['v2_after']['agreement_rate_percent']}% "
+            f"(MAE={dv['v2_after']['mean_absolute_error']})"
+        )
+        print(
+            f"[HOLDOUT split, n={ho['samples_count']}] judge_v1={ho['v1_before']['agreement_rate_percent']}% "
+            f"(MAE={ho['v1_before']['mean_absolute_error']}) -> judge_v2={ho['v2_after']['agreement_rate_percent']}% "
+            f"(+{d['agreement_rate_gain_pp']} в.п., MAE={ho['v2_after']['mean_absolute_error']}, r={ho['v2_after']['pearson_correlation']})"
+        )
+    elif "before_calibration_v1" in calib_results:
         b = calib_results["before_calibration_v1"]
         d = calib_results["calibration_delta"]
         print(

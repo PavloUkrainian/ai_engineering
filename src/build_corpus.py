@@ -1311,11 +1311,27 @@ def create_html(filepath: Path, doc_data: dict):
     filepath.write_text(html_content, encoding="utf-8")
 
 
+EXTERNAL_REAL_DOCS = {
+    "real_icao_doc9303_p4_td3.pdf": "https://www.icao.int/sites/default/files/publications/DocSeries/9303_p4_cons_en.pdf",
+    "real_fincen_cdd_final_rule_faqs.pdf": "https://www.fincen.gov/system/files/2016-09/FAQs_for_CDD_Final_Rule_(7_15_16).pdf",
+    "real_nist_sp800_63b_digital_identity.html": "https://pages.nist.gov/800-63-3/sp800-63b.html",
+    "real_gdpr_art17_right_to_erasure.html": "https://gdpr-info.eu/art-17-gdpr/",
+}
+
+
 def build_corpus() -> int:
-    """Генерує повний нормативно-технічний корпус документів (з багатосторінковими edge-кейсами та 3 видами дублікатів) у data/corpus/."""
+    """
+    Генерує внутрішній нормативно-технічний корпус документів у data/corpus/,
+    ЗБЕРІГАЮЧИ немодифікованими справжні зовнішні документи (`real_*`) зі сторонніх офіційних сайтів.
+    """
     CORPUS_DIR.mkdir(parents=True, exist_ok=True)
     for old_f in CORPUS_DIR.iterdir():
-        if old_f.is_file() and not old_f.name.startswith("."):
+        if (
+            old_f.is_file()
+            and not old_f.name.startswith(".")
+            and not old_f.name.startswith("real_")
+            and old_f.name not in EXTERNAL_REAL_DOCS
+        ):
             old_f.unlink()
 
     doc_lookup = {}
@@ -1367,8 +1383,13 @@ def build_corpus() -> int:
     create_markdown(CORPUS_DIR / nbu_cdd_near["filename"], nbu_cdd_near)
     count += 1
 
-    print(f"✅ Успішно згенеровано {count} документів (48 унікальних + 3 різнотипні дублікати з edge-кейсами) у {CORPUS_DIR}")
-    return count
+    real_present = sum(1 for f in CORPUS_DIR.iterdir() if f.is_file() and f.name.startswith("real_"))
+    total_files = count + real_present
+    print(
+        f"✅ Корпус готовий: {total_files} документів "
+        f"({real_present} справжні зовнішні PDF/HTML + {count - 3} внутрішні + 3 різнотипні дублікати) у {CORPUS_DIR}"
+    )
+    return total_files
 
 
 if __name__ == "__main__":

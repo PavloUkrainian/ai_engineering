@@ -16,7 +16,12 @@
   {
     "query_id": "retrieval_03",
     "query": "Скільки рядків і символів містить MRZ паспорта формату TD3?",
-    "expected_chunk_ids": ["icao_doc9303_p4_td3_passports_ch001"],
+    "expected_chunk_ids": [
+      "icao_doc9303_p4_td3_passports_ch001",
+      "real_icao_doc9303_p4_td3_ch029",
+      "real_icao_doc9303_p4_td3_ch030",
+      "real_icao_doc9303_p4_td3_ch031"
+    ],
     "expected_doc_id": "icao_doc9303_p4_td3_passports",
     "category": "standards_mrz"
   },
@@ -150,5 +155,26 @@
     ],
     "expected_doc_id": "docai_deepfake_injection_camera_security",
     "category": "noisy_html_biometrics"
+  },
+  {
+    "query_id": "retrieval_21_real_fincen_pdf",
+    "query": "Як офіційний документ FinCEN CDD Final Rule (Question 9) визначає два критерії бенефіціарного власника (ownership prong 25% та control prong) і скільки загалом бенефіціарів може мати юридична особа?",
+    "expected_chunk_ids": ["real_fincen_cdd_final_rule_faqs_ch009"],
+    "expected_doc_id": "real_fincen_cdd_final_rule_faqs",
+    "category": "external_real_pdf"
+  },
+  {
+    "query_id": "retrieval_22_real_nist_html",
+    "query": "Які часові ліміти повторної автентифікації (reauthentication) та неактивності сесії встановлені для рівня AAL3 у стандарті NIST SP 800-63B?",
+    "expected_chunk_ids": ["real_nist_sp800_63b_digital_identity_ch024"],
+    "expected_doc_id": "real_nist_sp800_63b_digital_identity",
+    "category": "external_real_html"
+  },
+  {
+    "query_id": "retrieval_23_real_icao_pdf",
+    "query": "Яка максимальна товщина сторінки даних паспорта (MRP Data Page Thickness, включно з ламінатом) та допустиме коливання товщини в зоні MRZ за офіційним стандартом ICAO Doc 9303 Part 4 (Section 2.5)?",
+    "expected_chunk_ids": ["real_icao_doc9303_p4_td3_ch008"],
+    "expected_doc_id": "real_icao_doc9303_p4_td3",
+    "category": "external_real_pdf"
   }
 ]

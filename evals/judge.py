@@ -18,6 +18,7 @@ from src.config import SamplingConfig, CONFIG_DETERMINISTIC
 logger = logging.getLogger(__name__)
 
 CALIBRATION_FILE = Path("evals/calibration_sample.json")
+HOLDOUT_CALIBRATION_FILE = Path("evals/calibration_holdout.json")
 PROMPTS_DIR = Path("prompts")
 
 DEFAULT_JUDGE_V2_FALLBACK = """Ти — калібрований експерт-суддя якості відповідей RAG-системи (LLM-as-a-Judge v2).
@@ -139,49 +140,104 @@ class LLMJudge:
     def run_calibration(
         self,
         calibration_file: Path = CALIBRATION_FILE,
+        holdout_file: Optional[Path] = HOLDOUT_CALIBRATION_FILE,
         compare_before_after: bool = True,
     ) -> Dict[str, Any]:
         """
-        Запускає калібрування судді на реальних відповідях RAG-системи, розмічених людиною (18 зразків).
-        За замовчуванням виконує A/B порівняння:
-        - ДО калібрування (`judge_v1.txt` — буквальний некалібрований суддя);
-        - ПІСЛЯ калібрування (`judge_v2.txt` — калібрована рубрика з еквівалентністю термінів, `[chunk_id]` та пастками).
-        Повертає підсумкові метрики `v2` на верхньому рівні (для зворотної сумісності) + блок `before_calibration_v1` та `calibration_delta`.
+        Запускає калібрування судді з чітким методологічним розділенням вибірок (щоб уникнути overfitting рубрики):
+        1) `dev_split` (`evals/calibration_sample.json`, 18 реальних відповідей RAG) — вибірка розробки, на якій аналізувалися помилки `judge_v1` і формулювався `judge_v2`;
+        2) `holdout_split` (`evals/calibration_holdout.json`, 14 НЕБАЧЕНИХ реальних відповідей RAG, зокрема по 4 справжніх зовнішніх PDF/HTML) —
+           незалежна відкладена тест-вибірка, якої суддя не бачив під час написання `judge_v2.txt`.
+        Фінальні метрики верхнього рівня (`agreement_rate_percent`, `mean_absolute_error`, `pearson_correlation`) звітуються саме на НЕБАЧЕНОМУ `holdout_split` (якщо він переданий і існує).
         """
         if not calibration_file.exists():
-            raise FileNotFoundError(f"Файл калібрування не знайдено: {calibration_file}")
+            raise FileNotFoundError(f"Файл dev-калібрування не знайдено: {calibration_file}")
 
         with open(calibration_file, "r", encoding="utf-8") as f:
-            samples = json.load(f)
+            dev_samples = json.load(f)
 
-        after_v2 = self._evaluate_sample_set(samples, version="v2")
+        has_holdout = holdout_file is not None and Path(holdout_file).exists()
+        holdout_samples: List[Dict[str, Any]] = []
+        if has_holdout:
+            with open(Path(holdout_file), "r", encoding="utf-8") as f:
+                holdout_samples = json.load(f)
+
+        dev_after_v2 = self._evaluate_sample_set(dev_samples, version="v2")
+        holdout_after_v2 = self._evaluate_sample_set(holdout_samples, version="v2") if has_holdout else None
+
+        primary_after = holdout_after_v2 if holdout_after_v2 is not None else dev_after_v2
+        all_checked = (dev_samples + holdout_samples) if has_holdout else dev_samples
+
         result: Dict[str, Any] = {
-            "samples_count": after_v2["samples_count"],
+            "primary_evaluation_split": "holdout_unseen" if has_holdout else "dev_only",
+            "samples_count": primary_after["samples_count"],
+            "dev_samples_count": dev_after_v2["samples_count"],
+            "holdout_samples_count": holdout_after_v2["samples_count"] if holdout_after_v2 else 0,
+            "total_calibrated_and_tested_samples": len(all_checked),
             "calibrated_prompt_version": "judge_v2",
-            "evaluated_on_real_rag_outputs": all(s.get("is_real_system_output", True) for s in samples),
-            "agreement_rate_percent": after_v2["agreement_rate_percent"],
-            "mean_absolute_error": after_v2["mean_absolute_error"],
-            "pearson_correlation": after_v2["pearson_correlation"],
+            "evaluated_on_real_rag_outputs": all(s.get("is_real_system_output", True) for s in all_checked),
+            "agreement_rate_percent": primary_after["agreement_rate_percent"],
+            "mean_absolute_error": primary_after["mean_absolute_error"],
+            "pearson_correlation": primary_after["pearson_correlation"],
         }
 
         if compare_before_after and (PROMPTS_DIR / "judge_v1.txt").exists():
-            before_v1 = self._evaluate_sample_set(samples, version="v1")
+            dev_before_v1 = self._evaluate_sample_set(dev_samples, version="v1")
+            holdout_before_v1 = self._evaluate_sample_set(holdout_samples, version="v1") if has_holdout else None
+            primary_before = holdout_before_v1 if holdout_before_v1 is not None else dev_before_v1
+
+            result["dev_split"] = {
+                "description": "Dev-вибірка (18 реальних відповідей), на якій досліджувалися помилки judge_v1 під час створення judge_v2",
+                "samples_count": dev_after_v2["samples_count"],
+                "v1_before": {
+                    "agreement_rate_percent": dev_before_v1["agreement_rate_percent"],
+                    "mean_absolute_error": dev_before_v1["mean_absolute_error"],
+                    "pearson_correlation": dev_before_v1["pearson_correlation"],
+                },
+                "v2_after": {
+                    "agreement_rate_percent": dev_after_v2["agreement_rate_percent"],
+                    "mean_absolute_error": dev_after_v2["mean_absolute_error"],
+                    "pearson_correlation": dev_after_v2["pearson_correlation"],
+                },
+                "samples_v2": dev_after_v2["samples"],
+            }
+
+            if holdout_after_v2 is not None and holdout_before_v1 is not None:
+                result["holdout_split"] = {
+                    "description": "Сліпа відкладена Holdout-вибірка (14 небачених реальних відповідей RAG, включно із зовнішніми PDF/HTML), не використана під час редагування judge_v2.txt",
+                    "samples_count": holdout_after_v2["samples_count"],
+                    "v1_before": {
+                        "agreement_rate_percent": holdout_before_v1["agreement_rate_percent"],
+                        "mean_absolute_error": holdout_before_v1["mean_absolute_error"],
+                        "pearson_correlation": holdout_before_v1["pearson_correlation"],
+                        "samples": holdout_before_v1["samples"],
+                    },
+                    "v2_after": {
+                        "agreement_rate_percent": holdout_after_v2["agreement_rate_percent"],
+                        "mean_absolute_error": holdout_after_v2["mean_absolute_error"],
+                        "pearson_correlation": holdout_after_v2["pearson_correlation"],
+                        "samples": holdout_after_v2["samples"],
+                    },
+                }
+
             result["before_calibration_v1"] = {
                 "prompt_version": "judge_v1",
-                "agreement_rate_percent": before_v1["agreement_rate_percent"],
-                "mean_absolute_error": before_v1["mean_absolute_error"],
-                "pearson_correlation": before_v1["pearson_correlation"],
-                "samples": before_v1["samples"],
+                "split": result["primary_evaluation_split"],
+                "agreement_rate_percent": primary_before["agreement_rate_percent"],
+                "mean_absolute_error": primary_before["mean_absolute_error"],
+                "pearson_correlation": primary_before["pearson_correlation"],
+                "samples": primary_before["samples"],
             }
             result["calibration_delta"] = {
+                "evaluated_on_split": result["primary_evaluation_split"],
                 "agreement_rate_gain_pp": round(
-                    after_v2["agreement_rate_percent"] - before_v1["agreement_rate_percent"], 1
+                    primary_after["agreement_rate_percent"] - primary_before["agreement_rate_percent"], 1
                 ),
                 "mae_reduction": round(
-                    before_v1["mean_absolute_error"] - after_v2["mean_absolute_error"], 3
+                    primary_before["mean_absolute_error"] - primary_after["mean_absolute_error"], 3
                 ),
                 "pearson_gain": round(
-                    after_v2["pearson_correlation"] - before_v1["pearson_correlation"], 3
+                    primary_after["pearson_correlation"] - primary_before["pearson_correlation"], 3
                 ),
                 "what_changed_in_judge_v2": [
                     "Дозволено inline-цитування [chunk_id] та додаткові правдиві деталі з того ж чанка без штрафу за не-дослівність",
@@ -190,5 +246,5 @@ class LLMJudge:
                 ],
             }
 
-        result["samples"] = after_v2["samples"]
+        result["samples"] = primary_after["samples"]
         return result

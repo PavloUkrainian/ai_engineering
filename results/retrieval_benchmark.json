@@ -1,29 +1,29 @@
 {
   "dense": {
     "mode": "dense",
-    "queries_count": 20,
-    "recall_at_1_percent": 100.0,
+    "queries_count": 23,
+    "recall_at_1_percent": 95.7,
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
-    "mrr": 1.0,
-    "mean_latency_ms": 0.42
+    "mrr": 0.978,
+    "mean_latency_ms": 0.56
   },
   "hybrid": {
     "mode": "hybrid",
-    "queries_count": 20,
-    "recall_at_1_percent": 90.0,
+    "queries_count": 23,
+    "recall_at_1_percent": 87.0,
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
-    "mrr": 0.95,
-    "mean_latency_ms": 0.65
+    "mrr": 0.935,
+    "mean_latency_ms": 1.04
   },
   "hybrid_rerank": {
     "mode": "hybrid_rerank",
-    "queries_count": 20,
-    "recall_at_1_percent": 95.0,
+    "queries_count": 23,
+    "recall_at_1_percent": 95.7,
     "recall_at_3_percent": 100.0,
     "recall_at_5_percent": 100.0,
-    "mrr": 0.975,
-    "mean_latency_ms": 0.68
+    "mrr": 0.978,
+    "mean_latency_ms": 1.08
   }
 }

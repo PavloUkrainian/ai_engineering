@@ -246,12 +246,12 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
 | Контур системи (`gpt-4o-mini` + `text-embedding-3-small`) | Фактичний результат | Суворий CI Gate | Статус |
 | :--- | :---: | :---: | :---: |
 | **Блок 1 — OCR Structured Extraction (30 док. / Golden Set)** | **100.0% Valid JSON** · **96.7% Field Accuracy** · **\$0.328 / 1k док.** | Schema Valid $100\%$ | ✅ **PASS** |
-| **Блок 2 — Hybrid Retrieval (48 унік. док., 113 чанків, 20 питань)** | **Recall@1 = 95.0%** · **Recall@3 = 100.0%** · **MRR = 0.975** (`0.7 ms`) | Recall@3 $\ge 95\%$, MRR $\ge 0.90$ | ✅ **PASS** |
-| **Блок 2 — Normative RAG Evals (25 питань + Calibrated Judge v2)** | **Overall 98.2%** · Citation `[chunk_id]` **100%** · Refusal **100%** · Faithfulness **100%** | $\ge 90\% / 88\% / 95\% / 95\%$ | ✅ **PASS** |
+| **Блок 2 — Hybrid Retrieval (52 унік. док., 323 чанки, 23 питання)** | **Recall@1 = 95.7%** · **Recall@3 = 100.0%** · **MRR = 0.978** (`1.08 ms`) | Recall@3 $\ge 95\%$, MRR $\ge 0.90$ | ✅ **PASS** |
+| **Блок 2 — Normative RAG Evals (28 питань + Blind Holdout Judge v2: 85.7%)** | **Overall 98.4%** · Citation `[chunk_id]` **100%** · Refusal **100%** · Faithfulness **100%** | $\ge 90\% / 88\% / 95\% / 95\%$ | ✅ **PASS** |
 | **Блок 3–4 — Agent & Guardrails Evals (`v3`, 2 прогони × 23 задачі)** | **100.0% Pass Rate (46/46)** · Tool Acc **100%** · **0** unauth side effects | $\ge 92\% / \ge 95\% / == 0$ | ✅ **PASS** |
 | **Блок 4 — Оптимізація вартості 1 000 запитів (`v2 -> v3`)** | **\$1.4295 -> \$0.7725 (−46.0%)** *(з кешем Redis ~**\$0.50**)* | Зниження $\ge 30\%$ без втрати якості | ✅ **PASS** |
 | **Блок 4 — Продакшн-латентність (`TTFT` / `E2E` / Redis Hit)** | **`TTFT p50 = 732.2 ms`** (`p99 = 1752.8 ms`) · `E2E p50 = 4013.9 ms` · Cache `~1 ms` | Неблокуючий async (20 клієнтів `< 0.55 с`) | ✅ **PASS** |
-| **Офлайн автотести (Unit + API `dependency_overrides` + Security)** | **72 / 72 тестів зелені** у локальному запуску та GitHub Actions CI | 100% зелені на кожен `push` | ✅ **PASS** |
+| **Офлайн автотести (Unit + API `dependency_overrides` + Security)** | **73 / 73 тестів зелені** у локальному запуску та GitHub Actions CI | 100% зелені на кожен `push` | ✅ **PASS** |
 
 ---
 
