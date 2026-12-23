@@ -13,7 +13,7 @@ title: "DocAI & KYC Compliance Platform — Презентація курсов�
 | Зріз єдиного продукту | Ключовий інженерний результат (`is_mock: false`) |
 | :--- | :--- |
 | **Блок 1 — OCR Structured Extraction** | Вилучення Pydantic `ExtractedDocument` із зашумленого OCR + Self-Correction (**96.7%** точність полів, **100%** Valid JSON) |
-| **Блок 2 — Normative Hybrid RAG** | 51 файл → 48 унік. док. → 113 чанків · `Qdrant + BM25 + Reranker` · цитати `[chunk_id]` (**100%**) · Judge v2 (**98.2%** Overall) |
+| **Блок 2 — Normative Hybrid RAG** | 55 файлів (4 зовнішні офіційні PDF/HTML) → 52 унік. док. → 323 чанки · `Qdrant + BM25 + Reranker` · цитати `[chunk_id]` (**100%**) · Judge v2 (**98.4%** Overall) |
 | **Блок 3 — Compliance Agent & MCP** | 5 вузьких інструментів · Read-Only SQLite MCP (`mode=ro`, RBAC `403`) · пам'ять + HITL (**100%** Pass Rate на 46 запусках) |
 | **Блок 4 — Hardened Production API** | FastAPI `lifespan` + Redis 7 AOF + UA PII/Injection Guardrails + Failover · вартість **−46.0%** (**\$0.77 / 1 000 запитів**) |
 
@@ -99,12 +99,12 @@ flowchart LR
 | Контур оцінювання (`gpt-4o-mini` + `text-embedding-3-small`) | Фактичний результат | Суворий CI Gate |
 | :--- | :---: | :---: |
 | **Блок 1 — OCR Extraction (30 док. / Golden Set)** | **96.7% Field Acc · 100% Valid** *(vs 61.1% у llama3.2-3B)* | $100\%$ Valid ✅ |
-| **Блок 2 — Hybrid Retrieval (`Recall@1` / `Recall@3` / `MRR`)** | **95.0% / 100.0% / 0.975** (`0.7 ms`) | Recall@3 $\ge 95\%$ ✅ |
-| **Блок 2 — Калібрування судді (`judge_v1 → judge_v2`, 18 реальних відп.)** | Agreement **55.6% → 88.9%** · MAE **0.164 → 0.053** | Калібровано ✅ |
-| **Блок 2 — Normative RAG Evals (25 питань + пастки)** | **Overall 98.2% · Citation 100% · Refusal 100% · Faithfulness 100%** | $\ge 90\% / 88\% / 95\%$ ✅ |
+| **Блок 2 — Hybrid Retrieval (`Recall@1` / `Recall@3` / `MRR`)** | **95.7% / 100.0% / 0.978** (`1.08 ms`, 23 питання, 323 чанки) | Recall@3 $\ge 95\%$ ✅ |
+| **Блок 2 — Сліпий Holdout судді (`judge_v1 → judge_v2`, 14 небачених відп.)** | Holdout Agreement **35.7% → 85.7%** · MAE **0.186 → 0.050** *(Dev `n=18`: `88.9%`)* | Калібровано ✅ |
+| **Блок 2 — Normative RAG Evals (28 питань + пастки)** | **Overall 98.4% · Citation 100% · Refusal 100% · Faithfulness 100%** | $\ge 90\% / 88\% / 95\%$ ✅ |
 | **Блоки 3–4 — Agent & Guardrails (`v3`, 46 бойових запусків)** | **100.0% Pass Rate (46/46) · Tool Acc 100% · 0 unauth actions** | $\ge 92\% / \ge 95\% / == 0$ ✅ |
 | **Вартість 1 000 запитів: ДО (`v2`) → ПІСЛЯ (`v3`)** | **\$1.4295 → \$0.7725 (−46.0%)** *(з Redis-кешем ~**\$0.50**)* | Зниження $\ge 30\%$ ✅ |
-| **Латентність: `TTFT p50` / `E2E p50` / Офлайн CI тести** | **732.2 ms / 4013.9 ms / 72 із 72 автотестів зелені** | 100% PASS ✅ |
+| **Латентність: `TTFT p50` / `E2E p50` / Офлайн CI тести** | **732.2 ms / 4013.9 ms / 74 із 74 автотестів зелені** | 100% PASS ✅ |
 
 ---
 
@@ -112,7 +112,7 @@ flowchart LR
 
 ### Чесні технічні межі поточної реалізації:
 1. **Текстовий OCR на вході `/extract`:** оптичний CV-рушій розпізнавання пікселів (PaddleOCR / Azure Vision) не вбудовано в контейнер, щоб сервіс стартував за секунди без GPU.
-2. **In-memory Qdrant у `lifespan` (113 чанків):** пошук за `3.1 ms`, але для корпусу `> 50 000` чанків і кількох реплік API потрібен зовнішній Qdrant-сервер.
+2. **In-memory Qdrant у `lifespan` (323 чанки):** пошук за `1.1–3.1 ms`, але для корпусу `> 50 000` чанків і кількох реплік API потрібен зовнішній Qdrant-сервер.
 3. **Хмарна LLM та неструктуровані PII у вільному тексті:** структуровані коди України маскуються до OpenAI API, але для суворого банківського контуру On-Premise потрібна локальна модель класу **Qwen2.5-32B / Llama-3.3-70B** на vLLM із Constrained Decoding.
 4. **Евристичний Entity Reranker (`$0.00`, `0.09 ms`):** для складних парафраз без спільних термінів наступний крок — Cross-Encoder `bge-reranker-v2-m3`.
 

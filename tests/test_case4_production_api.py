@@ -37,6 +37,7 @@ from src.api.app import (
     get_response_cache,
     get_trace_store,
     lifespan,
+    split_complete_stream_sentences,
 )
 from src.api.async_runtime import (
     AllLLMProvidersUnavailableError,
@@ -739,13 +740,19 @@ class TestCase4HardenedProductionAPI(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_tok_429.json()["detail"]["error"], "DAILY_TOKEN_BUDGET_EXCEEDED")
 
     async def test_alert_webhook_delivery(self) -> None:
-        """Реальна HTTP POST доставка алерту на webhook-ендпоінт."""
+        """HTTP POST доставка алерту на webhook фіксує статус доставки в лог-файлі як у sync, так і в async режимі."""
+        import urllib.error
         from unittest.mock import MagicMock, patch
         from src.observability.alerts import AlertManager
 
         captured_requests = []
+        sync_log_path = Path(self._tmp_dir.name) / "alerts_webhook_sync.jsonl"
+        async_log_path = Path(self._tmp_dir.name) / "alerts_webhook_async.jsonl"
+        fail_log_path = Path(self._tmp_dir.name) / "alerts_webhook_fail.jsonl"
 
         def _fake_urlopen(req, timeout=3.0):
+            # Невелика затримка імітує реальний мережевий RTT, щоб в async-режимі відповідь приходила після повернення з record_llm_outcome
+            time.sleep(0.03)
             captured_requests.append({
                 "url": req.full_url,
                 "method": req.get_method(),
@@ -758,23 +765,215 @@ class TestCase4HardenedProductionAPI(unittest.IsolatedAsyncioTestCase):
             return resp
 
         with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
-            mgr = AlertManager(
-                log_path=None,
+            # 1. Синхронний режим (webhook_sync=True)
+            mgr_sync = AlertManager(
+                log_path=sync_log_path,
                 min_samples=3,
                 consecutive_failures_threshold=3,
                 webhook_url="https://hooks.example.com/kyc-alerts",
                 webhook_sync=True,
             )
-            mgr.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wh_1")
-            mgr.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wh_2")
-            ev = mgr.record_llm_outcome(primary_failed=True, reason="503", trace_id="tr_wh_3")
-            self.assertIsNotNone(ev)
+            mgr_sync.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wh_1")
+            mgr_sync.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wh_2")
+            ev_sync = mgr_sync.record_llm_outcome(primary_failed=True, reason="503", trace_id="tr_wh_3")
+            self.assertIsNotNone(ev_sync)
             self.assertEqual(len(captured_requests), 1)
             self.assertEqual(captured_requests[0]["method"], "POST")
             self.assertEqual(captured_requests[0]["url"], "https://hooks.example.com/kyc-alerts")
             self.assertEqual(captured_requests[0]["body"]["alert_name"], "PrimaryLLMProviderDegraded")
-            self.assertTrue(ev.details["webhook_delivery"]["delivered"])
-            self.assertEqual(ev.details["webhook_delivery"]["status_code"], 200)
+            self.assertTrue(ev_sync.details["webhook_delivery"]["delivered"])
+            self.assertEqual(ev_sync.details["webhook_delivery"]["status_code"], 200)
+
+            sync_lines = sync_log_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(sync_lines), 1)
+            sync_logged = json.loads(sync_lines[0])
+            self.assertEqual(sync_logged["details"]["webhook_delivery"]["delivered"], True)
+            self.assertEqual(sync_logged["details"]["webhook_delivery"]["status_code"], 200)
+
+            # 2. Асинхронний режим за замовчуванням (webhook_sync=False): статус доставки має потрапити в alerts.jsonl
+            mgr_async = AlertManager(
+                log_path=async_log_path,
+                min_samples=3,
+                consecutive_failures_threshold=3,
+                webhook_url="https://hooks.example.com/kyc-alerts-async",
+                webhook_sync=False,
+            )
+            mgr_async.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wha_1")
+            mgr_async.record_llm_outcome(primary_failed=True, reason="timeout", trace_id="tr_wha_2")
+            ev_async = mgr_async.record_llm_outcome(primary_failed=True, reason="503", trace_id="tr_wha_3")
+            self.assertIsNotNone(ev_async)
+
+            await asyncio.to_thread(mgr_async.wait_for_pending_webhooks, 2.0)
+            self.assertEqual(len(captured_requests), 2)
+            self.assertTrue(ev_async.details["webhook_delivery"]["delivered"])
+            self.assertEqual(ev_async.details["webhook_delivery"]["status_code"], 200)
+
+            async_lines = async_log_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(async_lines), 1)
+            async_logged = json.loads(async_lines[0])
+            self.assertIn("webhook_delivery", async_logged["details"])
+            self.assertIs(async_logged["details"]["webhook_delivery"]["delivered"], True)
+            self.assertEqual(async_logged["details"]["webhook_delivery"]["status_code"], 200)
+            self.assertEqual(
+                async_logged["details"]["webhook_delivery"]["url"],
+                "https://hooks.example.com/kyc-alerts-async",
+            )
+
+        # 3. Асинхронний режим при помилці доставки webhook (HTTP 502) — помилка також фіксується в лог-файлі
+        def _failing_urlopen(req, timeout=3.0):
+            time.sleep(0.02)
+            raise urllib.error.HTTPError(req.full_url, 502, "Bad Gateway", hdrs=None, fp=None)
+
+        with patch("urllib.request.urlopen", side_effect=_failing_urlopen):
+            mgr_fail = AlertManager(
+                log_path=fail_log_path,
+                min_samples=3,
+                consecutive_failures_threshold=3,
+                webhook_url="https://hooks.example.com/kyc-alerts-down",
+                webhook_sync=False,
+            )
+            for idx in range(3):
+                mgr_fail.record_llm_outcome(primary_failed=True, reason="503", trace_id=f"tr_whf_{idx}")
+            await asyncio.to_thread(mgr_fail.wait_for_pending_webhooks, 2.0)
+
+            fail_lines = fail_log_path.read_text(encoding="utf-8").strip().splitlines()
+            self.assertEqual(len(fail_lines), 1)
+            fail_logged = json.loads(fail_lines[0])
+            self.assertIs(fail_logged["details"]["webhook_delivery"]["delivered"], False)
+            self.assertEqual(fail_logged["details"]["webhook_delivery"]["status_code"], 502)
+
+    async def test_sse_stream_email_with_dots_masked_across_chunks(self) -> None:
+        """Email із крапками (ivan.petrenko@gmail.com) не розрізається в SSE-стрімі на крапках і надійно маскується."""
+        # 1. Unit-перевірка буфера речень: крапки всередині email та в кінці незавершеного чанка не ріжуть буфер
+        p1, rem1 = split_complete_stream_sentences("Напишіть клієнту на ivan.")
+        self.assertEqual(p1, [])
+        self.assertEqual(rem1, "Напишіть клієнту на ivan.")
+
+        p2, rem2 = split_complete_stream_sentences(rem1 + "petrenko@gmail.")
+        self.assertEqual(p2, [])
+        self.assertEqual(rem2, "Напишіть клієнту на ivan.petrenko@gmail.")
+
+        p3, rem3 = split_complete_stream_sentences(rem2 + "com для уточнення. Наступне речення без крапки")
+        self.assertEqual(p3, ["Напишіть клієнту на ivan.petrenko@gmail.com для уточнення. "])
+        self.assertEqual(rem3, "Наступне речення без крапки")
+
+        # 2. Наскрізна перевірка POST /query/stream: токенізація розрізає email рівно по крапках + посимвольний стрім
+        orig_fn = self.mock_llm.stream_chat_step
+        full_answer = (
+            "Контакт клієнта: ivan.petrenko@gmail.com та посилання "
+            "[ivan.petrenko@gmail.com](mailto:ivan.petrenko@gmail.com).\n"
+            "Резервна адреса: olena.koval@sub.bank.com.ua"
+        )
+
+        async def _chunked_email_stream(*args: object, **kwargs: object):
+            from types import SimpleNamespace
+
+            cb = kwargs.get("on_token_delta")
+            pieces = [
+                "Контакт клієнта: ivan.",
+                "petrenko@gmail.",
+                "com та посилання [ivan.",
+                "petrenko@gmail.",
+                "com](mailto:ivan.",
+                "petrenko@gmail.",
+                "com).\n",
+                "Резервна адреса: olena.",
+                "koval@sub.",
+                "bank.",
+                "com.",
+                "ua",
+            ]
+            if cb is not None:
+                for piece in pieces:
+                    await cb(piece)
+            return SimpleNamespace(
+                content=full_answer,
+                tool_calls=[],
+                model_used="gpt-4o-mini-test",
+                input_tokens=12,
+                output_tokens=28,
+                fallback_used=False,
+                fallback_reason=None,
+                degraded=False,
+                is_mock=True,
+                finish_reason="stop",
+                ttft_ms=8.0,
+                latency_ms=14.0,
+                cost_usd=0.0001,
+            )
+
+        async def _char_by_char_email_stream(*args: object, **kwargs: object):
+            from types import SimpleNamespace
+
+            cb = kwargs.get("on_token_delta")
+            if cb is not None:
+                for ch in full_answer:
+                    await cb(ch)
+            return SimpleNamespace(
+                content=full_answer,
+                tool_calls=[],
+                model_used="gpt-4o-mini-test",
+                input_tokens=12,
+                output_tokens=28,
+                fallback_used=False,
+                fallback_reason=None,
+                degraded=False,
+                is_mock=True,
+                finish_reason="stop",
+                ttft_ms=8.0,
+                latency_ms=14.0,
+                cost_usd=0.0001,
+            )
+
+        for stream_impl in (_chunked_email_stream, _char_by_char_email_stream):
+            self.mock_llm.stream_chat_step = stream_impl  # type: ignore[method-assign]
+            try:
+                async with self.client.stream(
+                    "POST",
+                    "/query/stream",
+                    headers=self.headers,
+                    json={"query": "Привіт! Надай тестовий контакт.", "bypass_cache": True},
+                ) as resp:
+                    self.assertEqual(resp.status_code, 200)
+                    raw_sse = (await resp.aread()).decode("utf-8")
+            finally:
+                self.mock_llm.stream_chat_step = orig_fn  # type: ignore[method-assign]
+
+            # Жоден шматок сирого email не повинен просочитися в SSE-потік
+            for leaked_fragment in (
+                "ivan.petrenko@gmail.com",
+                "ivan.",
+                "petrenko@gmail",
+                "olena.koval",
+                "bank.com.ua",
+            ):
+                self.assertNotIn(leaked_fragment, raw_sse)
+
+            # Збираємо всі token-дельти та звіряємо з фінальною замаскованою відповіддю
+            token_deltas: List[str] = []
+            done_payload: Optional[Dict[str, Any]] = None
+            for block in raw_sse.strip().split("\n\n"):
+                lines = block.splitlines()
+                ev_type = next((ln[len("event: ") :] for ln in lines if ln.startswith("event: ")), "")
+                data_str = next((ln[len("data: ") :] for ln in lines if ln.startswith("data: ")), "")
+                if not data_str:
+                    continue
+                parsed = json.loads(data_str)
+                if ev_type == "token":
+                    token_deltas.append(parsed["delta"])
+                elif ev_type == "done":
+                    done_payload = parsed
+
+            reconstructed = "".join(token_deltas)
+            expected_masked = (
+                "Контакт клієнта: [EMAIL_REDACTED] та посилання "
+                "[[EMAIL_REDACTED]](mailto:[EMAIL_REDACTED]).\n"
+                "Резервна адреса: [EMAIL_REDACTED]"
+            )
+            self.assertEqual(reconstructed, expected_masked)
+            self.assertIsNotNone(done_payload)
+            assert done_payload is not None
+            self.assertEqual(done_payload["answer"], expected_masked)
 
     async def test_stream_output_blocked_not_leaked(self) -> None:
         """У SSE-стрімі заблокований вихідний текст перевіряється до відправки токенів і не потрапляє до користувача."""

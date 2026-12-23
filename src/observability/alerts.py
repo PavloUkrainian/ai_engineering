@@ -81,12 +81,14 @@ class AlertManager:
         self.webhook_timeout_seconds = webhook_timeout_seconds
         self.webhook_sync = webhook_sync
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._file_lock = threading.Lock()
         # Елементи вікна: (monotonic_ts, primary_failed_bool, error_reason)
         self._llm_outcomes: Deque[Tuple[float, bool, str]] = deque(maxlen=500)
         self._consecutive_primary_failures: int = 0
         self._last_fired_by_rule: Dict[str, float] = {}
         self._fired_alerts: List[AlertEvent] = []
+        self._pending_webhook_threads: List[threading.Thread] = []
 
     def _can_fire(self, dedup_key: str, now_mono: float) -> bool:
         last_ts = self._last_fired_by_rule.get(dedup_key)
@@ -94,10 +96,21 @@ class AlertManager:
             return True
         return (now_mono - last_ts) >= self.cooldown_seconds
 
-    def _deliver_webhook(self, event: AlertEvent, payload: Dict[str, Any]) -> None:
+    def _write_alert_to_log(self, payload: Dict[str, Any]) -> None:
+        if self.log_path is None:
+            return
+        try:
+            with self._file_lock:
+                self.log_path.parent.mkdir(parents=True, exist_ok=True)
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
+        except Exception as exc:
+            logger.warning("Не вдалося записати алерт у лог-файл: %s", exc)
+
+    def _deliver_webhook(self, event: AlertEvent, outbound_payload: Dict[str, Any]) -> None:
         if not self.webhook_url:
             return
-        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        body = json.dumps(outbound_payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
             self.webhook_url,
             data=body,
@@ -107,25 +120,68 @@ class AlertManager:
         try:
             with urllib.request.urlopen(req, timeout=self.webhook_timeout_seconds) as resp:
                 status_code = getattr(resp, "status", resp.getcode())
-                event.details["webhook_delivery"] = {
+                delivery_info: Dict[str, Any] = {
                     "delivered": 200 <= status_code < 300,
                     "status_code": status_code,
                     "url": self.webhook_url,
                 }
                 logger.info("Webhook-алерт %s доставлено (%s): HTTP %s", event.alert_id, self.webhook_url, status_code)
+        except urllib.error.HTTPError as exc:
+            delivery_info = {
+                "delivered": False,
+                "status_code": exc.code,
+                "error": str(exc),
+                "url": self.webhook_url,
+            }
+            logger.warning(
+                "Помилка HTTP при доставці webhook-алерту %s на %s: HTTP %s",
+                event.alert_id,
+                self.webhook_url,
+                exc.code,
+            )
         except Exception as exc:
-            event.details["webhook_delivery"] = {
+            delivery_info = {
                 "delivered": False,
                 "error": str(exc),
                 "url": self.webhook_url,
             }
             logger.warning("Не вдалося доставити webhook-алерт %s на %s: %s", event.alert_id, self.webhook_url, exc)
 
-    def _emit_alert(self, event: AlertEvent, dedup_key: str, now_mono: float) -> AlertEvent:
-        self._last_fired_by_rule[dedup_key] = now_mono
-        self._fired_alerts.append(event)
+        with self._lock:
+            event.details["webhook_delivery"] = delivery_info
 
-        payload = event.to_dict()
+    def _deliver_webhook_and_log(self, event: AlertEvent, outbound_payload: Dict[str, Any]) -> None:
+        try:
+            self._deliver_webhook(event, outbound_payload)
+        finally:
+            with self._lock:
+                final_payload = event.to_dict()
+            self._write_alert_to_log(final_payload)
+
+    def wait_for_pending_webhooks(self, timeout: float = 5.0) -> None:
+        """Дочікується завершення фонових потоків доставки webhook та запису фінального рядка в лог алертів."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        with self._lock:
+            threads = list(self._pending_webhook_threads)
+        for worker in threads:
+            remaining = max(0.0, deadline - time.monotonic())
+            worker.join(timeout=remaining)
+        with self._lock:
+            self._pending_webhook_threads = [t for t in self._pending_webhook_threads if t.is_alive()]
+
+    def _register_alert_locked(self, event: AlertEvent, dedup_key: str, now_mono: float) -> Dict[str, Any]:
+        self._last_fired_by_rule[dedup_key] = now_mono
+        outbound_payload = event.to_dict()
+        if self.webhook_url and not self.webhook_sync:
+            event.details["webhook_delivery"] = {
+                "delivered": None,
+                "status": "pending",
+                "url": self.webhook_url,
+            }
+        self._fired_alerts.append(event)
+        return outbound_payload
+
+    def _dispatch_alert(self, event: AlertEvent, outbound_payload: Dict[str, Any]) -> AlertEvent:
         logger.error(
             "🚨 [ALERT FIRED] %s (%s) -> %s | %s | Action: %s",
             event.alert_name,
@@ -134,22 +190,22 @@ class AlertManager:
             event.observed_value,
             event.runbook_action,
         )
-        if self.log_path is not None:
-            try:
-                self.log_path.parent.mkdir(parents=True, exist_ok=True)
-                with open(self.log_path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            except Exception as exc:
-                logger.warning("Не вдалося записати алерт у лог-файл: %s", exc)
-        if self.webhook_url:
-            if self.webhook_sync:
-                self._deliver_webhook(event, payload)
-            else:
-                threading.Thread(
-                    target=self._deliver_webhook,
-                    args=(event, payload),
-                    daemon=True,
-                ).start()
+        if not self.webhook_url:
+            self._write_alert_to_log(outbound_payload)
+            return event
+
+        if self.webhook_sync:
+            self._deliver_webhook_and_log(event, outbound_payload)
+        else:
+            worker = threading.Thread(
+                target=self._deliver_webhook_and_log,
+                args=(event, outbound_payload),
+                daemon=True,
+            )
+            with self._lock:
+                self._pending_webhook_threads = [t for t in self._pending_webhook_threads if t.is_alive()]
+                self._pending_webhook_threads.append(worker)
+            worker.start()
         return event
 
     def record_llm_outcome(
@@ -224,7 +280,8 @@ class AlertManager:
                     "fallback_succeeded_on_trigger": fallback_succeeded,
                 },
             )
-            return self._emit_alert(alert, dedup_key=dedup_key, now_mono=now_mono)
+            outbound_payload = self._register_alert_locked(alert, dedup_key=dedup_key, now_mono=now_mono)
+        return self._dispatch_alert(alert, outbound_payload)
 
     def check_key_budget_burn(
         self,
@@ -269,7 +326,8 @@ class AlertManager:
                     "limit_usd": round(limit_usd, 6),
                 },
             )
-            return self._emit_alert(alert, dedup_key=dedup_key, now_mono=now_mono)
+            outbound_payload = self._register_alert_locked(alert, dedup_key=dedup_key, now_mono=now_mono)
+        return self._dispatch_alert(alert, outbound_payload)
 
     def list_alerts(self, limit: int = 50) -> List[Dict[str, Any]]:
         with self._lock:

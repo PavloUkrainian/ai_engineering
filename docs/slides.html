@@ -154,7 +154,7 @@
         </div>
         <div class="box highlight">
           <div class="small-lbl">Блок 2 · Normative Hybrid RAG</div>
-          <div class="big-num green">98.2%</div>
+          <div class="big-num green">98.4%</div>
           <div class="small-lbl"><strong>100% Citation [chunk_id]</strong> · <strong>100% Refusal</strong> «Не знаю»</div>
         </div>
         <div class="box highlight">
@@ -326,7 +326,7 @@
         </div>
         <div class="layer-row l4">
           <div class="layer-title">4. Normative Hybrid RAG<br><span style="font-size:11.5px;color:var(--muted);">ingestion.py · chunking.py · retriever.py</span></div>
-          <div class="layer-desc">51 файл (PDF з колонтитулами/таблицями, брудний HTML, MD) → дедуплікація SHA-256 + Shingle Jaccard → 48 унік. док. → 113 Structure-Aware чанків (95.6% цілісності) → <code>Qdrant + BM25 + Entity Reranker</code> → детектор колізій <code>version_date</code> + <code>[chunk_id]</code>.</div>
+          <div class="layer-desc">55 файлів (4 зовнішні офіційні PDF/HTML + внутрішні PDF/HTML/MD) → дедуплікація SHA-256 + Shingle Jaccard → 52 унік. док. → 323 Structure-Aware чанки (90.7% цілісності) → <code>Qdrant + BM25 + Entity Reranker</code> → детектор колізій <code>version_date</code> + <code>[chunk_id]</code>.</div>
         </div>
         <div class="layer-row l5">
           <div class="layer-title">5. MCP, Failover &amp; Telemetry<br><span style="font-size:11.5px;color:var(--muted);">mcp_server.py · tracing.py · alerts.py</span></div>
@@ -380,11 +380,11 @@
             </thead>
             <tbody>
               <tr><td><strong>Блок 1: OCR Extraction</strong> (30 док. / Golden Set)</td><td><strong>96.7%</strong> Acc · <strong>100%</strong> Valid</td><td>100% ✅</td></tr>
-              <tr><td><strong>Блок 2: Hybrid Retrieval</strong> (20 питань, 113 чанків)</td><td><strong>Recall@3 = 100%</strong> (MRR 0.975)</td><td>&ge; 95% ✅</td></tr>
-              <tr><td><strong>Блок 2: Калібрування Judge</strong> (<code>v1 → v2</code>, 18 відп.)</td><td><strong>55.6% → 88.9%</strong> (MAE 0.053)</td><td>Калібр. ✅</td></tr>
-              <tr><td><strong>Блок 2: Normative RAG</strong> (25 питань + пастки)</td><td><strong>98.2%</strong> (Cit <strong>100%</strong>, Ref <strong>100%</strong>)</td><td>&ge; 90% ✅</td></tr>
+              <tr><td><strong>Блок 2: Hybrid Retrieval</strong> (23 питання, 323 чанки)</td><td><strong>Recall@3 = 100%</strong> (MRR 0.978)</td><td>&ge; 95% ✅</td></tr>
+              <tr><td><strong>Блок 2: Сліпий Holdout Judge</strong> (<code>v1 → v2</code>, 14 відп.)</td><td><strong>35.7% → 85.7%</strong> (MAE 0.050)</td><td>Калібр. ✅</td></tr>
+              <tr><td><strong>Блок 2: Normative RAG</strong> (28 питань + пастки)</td><td><strong>98.4%</strong> (Cit <strong>100%</strong>, Ref <strong>100%</strong>)</td><td>&ge; 90% ✅</td></tr>
               <tr><td><strong>Блоки 3–4: Agent &amp; Guardrails v3</strong> (46 запусків)</td><td><strong>100.0% (46/46)</strong> · 0 unauth</td><td>&ge; 92% ✅</td></tr>
-              <tr><td><strong>Офлайн CI на кожен push</strong> (<code>dependency_overrides</code>)</td><td><strong>72 / 72 тестів</strong> без мережі</td><td>100% ✅</td></tr>
+              <tr><td><strong>Офлайн CI на кожен push</strong> (<code>dependency_overrides</code>)</td><td><strong>74 / 74 тестів</strong> без мережі</td><td>100% ✅</td></tr>
             </tbody>
           </table>
         </div>
@@ -428,7 +428,7 @@
           <h3>⚖️ Чесні технічні обмеження поточної версії</h3>
           <ul>
             <li><strong>Текстовий OCR на вході <code>/extract</code>:</strong> оптичний CV-рушій розпізнавання пікселів (PaddleOCR / Azure Vision) винесено за межі контейнера, щоб образ стартував без GPU за секунди.</li>
-            <li><strong>In-memory Qdrant у <code>lifespan</code> (113 чанків):</strong> дає пошук за <code>3.1 ms</code>, але при масштабуванні корпусу понад <code>50k+</code> чанків і кількох реплік API потрібен зовнішній Qdrant-сервер.</li>
+            <li><strong>In-memory Qdrant у <code>lifespan</code> (323 чанки):</strong> дає пошук за <code>1.1–3.1 ms</code>, але при масштабуванні корпусу понад <code>50k+</code> чанків і кількох реплік API потрібен зовнішній Qdrant-сервер.</li>
             <li><strong>Хмарна LLM та неструктуровані PII у вільному тексті:</strong> структуровані коди України маскуються до OpenAI API, але для суворого банківського контуру On-Premise потрібна локальна модель класу <strong>Qwen2.5-32B / Llama-3.3-70B</strong> на vLLM із Constrained Decoding <em>(<code>llama3.2-3B</code> емпірично відхилена через 61% точності)</em>.</li>
             <li><strong>Евристичний Entity Reranker (<code>$0.00</code>, <code>0.09 ms</code>):</strong> на складних парафразах без спільних термінів наступний крок — <code>bge-reranker-v2-m3</code>.</li>
           </ul>

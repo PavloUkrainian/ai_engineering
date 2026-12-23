@@ -20,6 +20,7 @@ import json
 import logging
 import os
 from pathlib import Path
+import re
 import time
 import uuid
 from typing import Any, AsyncGenerator, Dict, Literal, Optional, Set
@@ -227,6 +228,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         await job_manager.stop_worker()
+        await asyncio.to_thread(alerts.wait_for_pending_webhooks, 2.0)
         for mcp_cli in mcp_pool.values():
             await mcp_cli.close()
         if primary_async_openai is not None:
@@ -647,6 +649,29 @@ async def query_agent_json(
         metrics.dec_inflight()
 
 
+_STREAM_SENTENCE_BOUNDARY_RE = re.compile(
+    r"(?:[.!?][)\"'»\]]*(?:[ \t]+|\r?\n)|\r?\n)"
+)
+
+
+def split_complete_stream_sentences(buf: str) -> tuple[list[str], str]:
+    """
+    Виділяє з потокового буфера лише гарантовано завершені речення або рядки.
+
+    Розріз виконується тільки на межі «розділовий знак кінця речення (`.`, `!`, `?`) + пробіл/перенос рядка»
+    або на явному кінці рядка (`\\n`), щоб крапки всередині email-адрес (`ivan.petrenko@gmail.com`),
+    доменів, дат (`14.05.2028`) чи десяткових чисел залишалися в буфері до повного завершення токена
+    й коректно маскувалися `PIIGuard` перед відправкою в SSE.
+    """
+    parts: list[str] = []
+    last_idx = 0
+    for match in _STREAM_SENTENCE_BOUNDARY_RE.finditer(buf):
+        end_idx = match.end()
+        parts.append(buf[last_idx:end_idx])
+        last_idx = end_idx
+    return parts, buf[last_idx:]
+
+
 def _format_sse(event: str, data: Dict[str, Any]) -> str:
     safe_data = PIIGuard.redact_structure(data)
     return f"event: {event}\ndata: {json.dumps(safe_data, ensure_ascii=False)}\n\n"
@@ -734,20 +759,6 @@ async def query_agent_sse_stream(
             stream_blocked = False
             sent_any_token = False
 
-            def _split_complete_sentences(buf: str) -> tuple[list[str], str]:
-                """Виділяє завершені речення (закінчуються на . ! ? або перенос рядка) для покрокової перевірки."""
-                parts: list[str] = []
-                last_idx = 0
-                for idx, ch in enumerate(buf):
-                    if ch in ".!?\n":
-                        # Включаємо пробіл після розділового знака, якщо він є
-                        end_idx = idx + 1
-                        if end_idx < len(buf) and buf[end_idx] == " ":
-                            end_idx += 1
-                        parts.append(buf[last_idx:end_idx])
-                        last_idx = end_idx
-                return parts, buf[last_idx:]
-
             async def _flush_safe_chunk(chunk: str) -> None:
                 nonlocal stream_blocked, sent_any_token
                 if not chunk or stream_blocked:
@@ -771,7 +782,7 @@ async def query_agent_sse_stream(
                 if is_tainted:
                     # Якщо виявлено taint у документах — буферизуємо всю відповідь до фінальної перевірки
                     return
-                complete_sentences, sentence_buffer = _split_complete_sentences(sentence_buffer)
+                complete_sentences, sentence_buffer = split_complete_stream_sentences(sentence_buffer)
                 for sentence in complete_sentences:
                     await _flush_safe_chunk(sentence)
                     if stream_blocked:
