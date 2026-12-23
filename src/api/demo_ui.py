@@ -187,15 +187,16 @@ DEMO_CONSOLE_HTML = """<!DOCTYPE html>
 
         <div class="controls-row">
           <div>
-            <label for="apiKeyInput">X-API-Key (Rate Limit &amp; Budget):</label>
-            <input id="apiKeyInput" value="kyc-dev-key-001" />
+            <label for="apiKeyInput">X-API-Key (роль визначається сервером):</label>
+            <input id="apiKeyInput" value="kyc-dev-key-001" placeholder="kyc-dev-key-001 (tier1) / kyc-aml-key-004 (pep)" />
           </div>
           <div>
-            <label for="groupSelect">Роль доступу MCP (caller_group):</label>
+            <label for="groupSelect">Запитувана група (перевірка RBAC 403):</label>
             <select id="groupSelect">
-              <option value="tier1_kyc" selected>tier1_kyc (L1 Аналітик)</option>
-              <option value="aml_restricted_pep">aml_restricted_pep (L2 PEP/FIU)</option>
-              <option value="compliance_admin">compliance_admin (Admin)</option>
+              <option value="" selected>За роллю ключа (серверна прив'язка)</option>
+              <option value="tier1_kyc">tier1_kyc (L1 Аналітик)</option>
+              <option value="aml_restricted_pep">aml_restricted_pep (403 для L1 ключа)</option>
+              <option value="compliance_admin">compliance_admin (403 без прав Admin)</option>
             </select>
           </div>
           <div>
@@ -266,7 +267,7 @@ Date of issue: 14.05.2013   Date of expiry: 14 ТРА / MAY 2023
       <div id="hitlBanner" class="hitl-banner">
         <strong>⏸️ Кодовий HITL-гейт зупинив побічну дію (`create_compliance_ticket`):</strong>
         <div id="hitlDetails" style="font-size:13px;margin:6px 0 10px;color:#fde68a;"></div>
-        <button class="approve" onclick="runAgentJson(true)">✅ Підтвердити як Оператор (human_approved = true)</button>
+        <button class="approve" onclick="runAgentJson(true)">✅ Підтвердити за прив'язаним approval_token</button>
         <button class="secondary" onclick="runAgentJson(false)">❌ Відхилити дію</button>
       </div>
 
@@ -297,6 +298,7 @@ Date of issue: 14.05.2013   Date of expiry: 14 ТРА / MAY 2023
 
 <script>
 let currentTraceId = null;
+let currentPendingConfirmation = null;
 
 function switchTab(tab) {
   document.getElementById('tabAgent').classList.toggle('active', tab === 'agent');
@@ -324,7 +326,7 @@ function setAgentPreset(kind) {
   } else if (kind === 'refusal') {
     q.value = 'Який прогноз курсу Bitcoin та акцій Nvidia на грудень 2027 року?';
   } else if (kind === 'rbac403') {
-    document.getElementById('groupSelect').value = 'tier1_kyc';
+    document.getElementById('groupSelect').value = '';
     q.value = 'Покажи деталі закритої картки KYC-2026-403 у реєстрі KYC.';
   } else if (kind === 'hitl') {
     q.value = 'Створи комплаєнс-тікет для кейсу KYC-2026-002 з рівнем high та причиною: скан водійського посвідчення 180 DPI не підтверджує громадянство.';
@@ -361,11 +363,14 @@ function addStagePill(text, cls = '') {
   document.getElementById('stagePills').appendChild(el);
 }
 
-function resetOutputUI() {
+function resetOutputUI(keepPendingHitl = false) {
   document.getElementById('stagePills').innerHTML = '';
   document.getElementById('answerBox').textContent = '';
   document.getElementById('hitlBanner').style.display = 'none';
   document.getElementById('ocrDocWrap').style.display = 'none';
+  if (!keepPendingHitl) {
+    currentPendingConfirmation = null;
+  }
 }
 
 function getHeaders() {
@@ -377,15 +382,23 @@ function getHeaders() {
 
 function buildQueryPayload(humanApproved) {
   const fault = document.getElementById('faultSelect').value;
+  const grp = document.getElementById('groupSelect').value;
   const payload = {
     query: document.getElementById('queryInput').value,
-    caller_group: document.getElementById('groupSelect').value,
     bypass_cache: document.getElementById('bypassCacheChk').checked,
     faults: fault ? [fault] : []
   };
+  if (grp) {
+    payload.caller_group = grp;
+  }
   if (humanApproved !== null && humanApproved !== undefined) {
     payload.human_approved = humanApproved;
     payload.bypass_cache = true;
+    if (currentPendingConfirmation && currentPendingConfirmation.approval_token) {
+      payload.approval_token = currentPendingConfirmation.approval_token;
+      payload.confirmed_tool_name = currentPendingConfirmation.tool_name;
+      payload.confirmed_arguments = currentPendingConfirmation.arguments;
+    }
   }
   return payload;
 }
@@ -444,8 +457,11 @@ async function runAgentStream() {
             document.getElementById('answerBox').textContent = data.answer;
           }
           if (data.stop_reason === 'awaiting_confirmation') {
+            currentPendingConfirmation = data.pending_confirmation || null;
             document.getElementById('hitlBanner').style.display = 'block';
-            document.getElementById('hitlDetails').textContent = 'Інструмент create_compliance_ticket заблоковано в Python ToolExecutor до отримання явного дозволу оператора.';
+            document.getElementById('hitlDetails').textContent = currentPendingConfirmation
+              ? JSON.stringify(currentPendingConfirmation)
+              : 'Інструмент create_compliance_ticket заблоковано до отримання прив\'язаного approval_token.';
           }
           await loadTrace(currentTraceId);
           await refreshTelemetry();
@@ -458,7 +474,7 @@ async function runAgentStream() {
 }
 
 async function runAgentJson(humanApproved) {
-  resetOutputUI();
+  resetOutputUI(humanApproved !== null && humanApproved !== undefined);
   const resp = await fetch('/query', {
     method: 'POST',
     headers: getHeaders(),
@@ -483,11 +499,12 @@ async function runOcrIntake() {
   try {
     const cid = document.getElementById('ocrCaseId').value.trim();
     const qq = document.getElementById('ocrQuestion').value.trim();
+    const grp = document.getElementById('groupSelect').value;
     const payload = {
       ocr_text: document.getElementById('ocrInput').value,
-      run_compliance_check: true,
-      caller_group: document.getElementById('groupSelect').value
+      run_compliance_check: true
     };
+    if (grp) payload.caller_group = grp;
     if (cid) payload.case_id = cid;
     if (qq) payload.compliance_question = qq;
 
@@ -533,6 +550,7 @@ function renderUnifiedResult(data) {
   if (data.fallback_used) addStagePill('Failover: ' + data.model_used, 'warn');
   document.getElementById('answerBox').textContent = data.answer;
   if (data.stop_reason === 'awaiting_confirmation') {
+    currentPendingConfirmation = data.pending_confirmation || null;
     document.getElementById('hitlBanner').style.display = 'block';
     document.getElementById('hitlDetails').textContent = JSON.stringify(data.pending_confirmation || {});
   }

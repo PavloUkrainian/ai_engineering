@@ -21,6 +21,7 @@ from typing import Any, Dict, List, Optional
 from src.api.async_runtime import AsyncComplianceOrchestrator
 from src.api.redis_layer import RedisRateLimiterAndBudget, hash_api_key
 from src.guardrails.pii import PIIGuard
+from src.observability.alerts import AlertManager
 from src.observability.metrics import MetricsCollector
 from src.observability.tracing import ProductionTrace, TraceStore, utc_now_iso
 
@@ -41,6 +42,7 @@ class RedisJobManager:
         rate_limiter: Optional[RedisRateLimiterAndBudget] = None,
         metrics: Optional[MetricsCollector] = None,
         trace_store: Optional[TraceStore] = None,
+        alerts: Optional[AlertManager] = None,
         job_ttl_seconds: int = 86400,
         poll_interval_seconds: float = 0.05,
     ):
@@ -49,6 +51,7 @@ class RedisJobManager:
         self.rate_limiter = rate_limiter
         self.metrics = metrics
         self.trace_store = trace_store
+        self.alerts = alerts
         self.job_ttl_seconds = job_ttl_seconds
         self.poll_interval_seconds = poll_interval_seconds
         self._worker_task: Optional[asyncio.Task] = None
@@ -120,14 +123,17 @@ class RedisJobManager:
         user_id: str,
         caller_group: str,
         prompt_version: str,
+        scoped_user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         job_id = f"job_{uuid.uuid4().hex[:12]}"
         now_iso = utc_now_iso()
         masked_queries = [PIIGuard.mask_text(q) for q in queries]
+        owner_hash = hash_api_key(api_key)
+        eff_scoped_uid = scoped_user_id or f"{owner_hash}:{user_id}"
 
         record = {
             "job_id": job_id,
-            "owner_key_hash": hash_api_key(api_key),
+            "owner_key_hash": owner_hash,
             "api_key_prefix": api_key[:6],
             "status": "queued",
             "progress_completed": 0,
@@ -135,6 +141,7 @@ class RedisJobManager:
             "created_at": now_iso,
             "updated_at": now_iso,
             "user_id": user_id,
+            "scoped_user_id": eff_scoped_uid,
             "caller_group": caller_group,
             "prompt_version": prompt_version,
             "masked_queries": masked_queries,
@@ -179,11 +186,52 @@ class RedisJobManager:
         await self.redis.set(self._state_key(job_id), json.dumps(state, ensure_ascii=False), ex=self.job_ttl_seconds)
         await self._sync_saturation_metrics()
 
+        owner_key_hash = state.get("owner_key_hash") or (
+            hash_api_key(api_key_for_accounting) if api_key_for_accounting else ""
+        )
+        key_prefix = state.get("api_key_prefix", "job")
+        eff_user_id = state.get("user_id", f"user_{key_prefix}")
+        eff_scoped_user_id = state.get("scoped_user_id") or (
+            f"{owner_key_hash}:{eff_user_id}" if owner_key_hash else eff_user_id
+        )
+
         try:
             for q_text in state.get("masked_queries", []):
+                # 1. Перевірка залишку добового бюджету API-ключа ПЕРЕД запуском чергового елемента пакета
+                if self.rate_limiter is not None and owner_key_hash:
+                    budget_chk = await self.rate_limiter.check_daily_budget_by_hash(owner_key_hash)
+                    if not budget_chk.allowed:
+                        if self.metrics is not None:
+                            self.metrics.record_client_throttle("daily_budget")
+                        skip_trace_id = f"tr_job_budget_{uuid.uuid4().hex[:8]}"
+                        state["progress_completed"] += 1
+                        state["results"].append(
+                            {
+                                "trace_id": skip_trace_id,
+                                "masked_query": q_text,
+                                "answer": (
+                                    "Виконання елемента фонової задачі зупинено: вичерпано добовий бюджет API-ключа "
+                                    f"({budget_chk.reason})."
+                                ),
+                                "status": "blocked_daily_budget",
+                                "stop_reason": budget_chk.reason,
+                                "tools_called": [],
+                                "citations": [],
+                                "latency_e2e_ms": 0.0,
+                                "cost_usd": 0.0,
+                            }
+                        )
+                        state["updated_at"] = utc_now_iso()
+                        await self.redis.set(
+                            self._state_key(job_id),
+                            json.dumps(PIIGuard.redact_structure(state), ensure_ascii=False),
+                            ex=self.job_ttl_seconds,
+                        )
+                        continue
+
                 outcome = await self.orchestrator.execute_query(
                     raw_query=q_text,
-                    user_id=state.get("user_id", "analyst_default"),
+                    user_id=eff_scoped_user_id,
                     caller_group=state.get("caller_group", "tier1_kyc"),
                     prompt_version=state.get("prompt_version", "v3"),
                     human_approved=None,  # Фонові задачі ніколи не мають автоматичного дозволу на побічні дії!
@@ -195,7 +243,9 @@ class RedisJobManager:
                             trace_id=outcome.trace_id,
                             timestamp=utc_now_iso(),
                             endpoint="JOB /jobs",
-                            api_key_prefix=state.get("api_key_prefix", "job"),
+                            api_key_prefix=key_prefix,
+                            owner_key_hash=owner_key_hash,
+                            user_id=eff_user_id,
                             caller_group=state.get("caller_group", "tier1_kyc"),
                             masked_query=outcome.masked_query,
                             masked_answer_preview=outcome.answer[:300],
@@ -221,8 +271,45 @@ class RedisJobManager:
                     + outcome.cost_breakdown.llm_output_tokens
                     + outcome.cost_breakdown.embedding_tokens
                 )
+                item_cost = outcome.cost_breakdown.total_cost_usd
+
+                # 2. Атомарне списання витрачених токенів та USD фонової задачі з добового бюджету API-ключа
+                if self.rate_limiter is not None and owner_key_hash:
+                    _, new_usd, util_pct = await self.rate_limiter.record_token_and_cost_usage_by_hash(
+                        key_hash=owner_key_hash,
+                        tokens_used=item_toks,
+                        cost_usd=item_cost,
+                    )
+                    if self.metrics is not None:
+                        self.metrics.update_key_budget_utilization(key_prefix, util_pct)
+                    if self.alerts is not None:
+                        self.alerts.check_key_budget_burn(
+                            api_key_prefix=key_prefix,
+                            utilization_percent=util_pct,
+                            used_usd=new_usd,
+                            limit_usd=self.rate_limiter.daily_usd_budget,
+                            trace_id=outcome.trace_id,
+                        )
+
+                if self.metrics is not None:
+                    self.metrics.record_completed_query(
+                        e2e_ms=outcome.latency_breakdown.total_e2e_ms,
+                        ttft_ms=outcome.latency_breakdown.ttft_ms,
+                        stages_ms=outcome.latency_breakdown.to_dict(),
+                        cache_state="bypass",
+                        input_tokens=outcome.cost_breakdown.llm_input_tokens,
+                        output_tokens=outcome.cost_breakdown.llm_output_tokens,
+                        embedding_tokens=outcome.cost_breakdown.embedding_tokens,
+                        cost_usd=item_cost,
+                        is_refusal=outcome.is_refusal,
+                        stop_reason=outcome.stop_reason,
+                        fallback_used=outcome.fallback_used,
+                        degraded=outcome.degraded,
+                        is_sse=False,
+                    )
+
                 state["total_tokens"] += item_toks
-                state["total_cost_usd"] = round(state["total_cost_usd"] + outcome.cost_breakdown.total_cost_usd, 7)
+                state["total_cost_usd"] = round(state["total_cost_usd"] + item_cost, 7)
                 state["progress_completed"] += 1
                 state["results"].append(
                     {
@@ -234,7 +321,7 @@ class RedisJobManager:
                         "tools_called": outcome.tools_called,
                         "citations": outcome.citations,
                         "latency_e2e_ms": outcome.latency_breakdown.total_e2e_ms,
-                        "cost_usd": outcome.cost_breakdown.total_cost_usd,
+                        "cost_usd": item_cost,
                     }
                 )
                 state["updated_at"] = utc_now_iso()

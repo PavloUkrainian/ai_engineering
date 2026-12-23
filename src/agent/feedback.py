@@ -89,6 +89,13 @@ class FeedbackManager:
         clean_correction = correction.strip() if correction else None
 
         if clean_correction:
+            from src.guardrails.injection import PromptInjectionGuard
+
+            inj_scan = PromptInjectionGuard.scan_user_input(clean_correction)
+            if inj_scan.blocked:
+                raise ValueError(
+                    f"Відгук відхилено політикою безпеки (виявлено спробу маніпуляції інструкціями у feedback: {inj_scan.reason})."
+                )
             derived_key = self._derive_rule_key(clean_correction, explicit_key=rule_key)
             applied_fact = self.memory_store.upsert_fact(
                 user_id=user_id,

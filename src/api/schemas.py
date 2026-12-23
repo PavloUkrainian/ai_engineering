@@ -26,19 +26,41 @@ class QueryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     query: str = Field(..., min_length=2, max_length=4000, description="Запит комплаєнс-аналітика")
-    user_id: str = Field(
-        default="analyst_default",
+    user_id: Optional[str] = Field(
+        default=None,
         min_length=1,
         max_length=128,
         pattern=r"^[A-Za-z0-9_.\-@]+$",
+        description="Опціональний ідентифікатор користувача (має збігатися з автентифікованим суб'єктом API-ключа)",
     )
-    caller_group: AllowedCallerGroup = Field(default="tier1_kyc")
+    caller_group: Optional[AllowedCallerGroup] = Field(
+        default=None,
+        description="Опціональна запитувана група доступу (перевіряється за правами автентифікованого API-ключа)",
+    )
     session_id: Optional[str] = Field(default=None, min_length=2, max_length=128)
     prompt_version: AllowedPromptVersion = Field(default="v3")
     max_steps: int = Field(default=6, ge=1, le=10)
+    max_tokens_budget: Optional[int] = Field(default=None, ge=100, le=100000)
+    max_cost_usd: Optional[float] = Field(default=None, gt=0.0, le=5.0)
     human_approved: Optional[bool] = Field(
         default=None,
-        description="Явне підтвердження оператором дії з побічним ефектом (HITL)",
+        description="Рішення оператора (true = підтвердити, false = відхилити) для прив'язаного approval_token",
+    )
+    approval_token: Optional[str] = Field(
+        default=None,
+        min_length=8,
+        max_length=128,
+        pattern=r"^hitl_[A-Za-z0-9_-]+$",
+        description="Одноразовий токен попередньо запропонованої дії з pending_confirmation",
+    )
+    confirmed_tool_name: Optional[str] = Field(
+        default=None,
+        max_length=64,
+        description="Опціональна назва інструмента для додаткової звірки параметрів дії під час HITL",
+    )
+    confirmed_arguments: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Опціональні параметри дії для явної звірки відбитка параметрів із approval_token",
     )
     faults: List[AllowedFaultTag] = Field(default_factory=list)
     bypass_cache: bool = Field(default=False)
@@ -112,8 +134,8 @@ class JobCreateRequest(BaseModel):
         max_length=25,
         description="Список комплаєнс-запитів для пакетного фонового аудиту",
     )
-    user_id: str = Field(default="analyst_default", min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.\-@]+$")
-    caller_group: AllowedCallerGroup = Field(default="tier1_kyc")
+    user_id: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.\-@]+$")
+    caller_group: Optional[AllowedCallerGroup] = Field(default=None)
     prompt_version: AllowedPromptVersion = Field(default="v3")
 
     @field_validator("queries")
@@ -175,7 +197,7 @@ class FeedbackCreateRequest(BaseModel):
     original_answer: str = Field(..., min_length=1, max_length=12000)
     rating: int = Field(..., ge=1, le=5)
     correction: Optional[str] = Field(default=None, max_length=1000)
-    user_id: str = Field(default="analyst_default", min_length=1, max_length=128)
+    user_id: Optional[str] = Field(default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.\-@]+$")
 
 
 class FeedbackCreateResponse(BaseModel):
@@ -237,6 +259,8 @@ class TraceRecordSchema(BaseModel):
     timestamp: str
     endpoint: str
     api_key_prefix: str
+    owner_key_hash: str = ""
+    user_id: str = ""
     caller_group: str
     masked_query: str
     masked_answer_preview: str
@@ -293,13 +317,13 @@ class OCRIntakeRequest(BaseModel):
         pattern=r"^KYC-\d{4}-\d{3}$",
         description="Опціональний ідентифікатор картки KYC у MCP-реєстрі для перехресної звірки",
     )
-    user_id: str = Field(
-        default="analyst_default",
+    user_id: Optional[str] = Field(
+        default=None,
         min_length=1,
         max_length=128,
         pattern=r"^[A-Za-z0-9_.\-@]+$",
     )
-    caller_group: AllowedCallerGroup = Field(default="tier1_kyc")
+    caller_group: Optional[AllowedCallerGroup] = Field(default=None)
     extraction_prompt_version: Literal["v1", "v2"] = Field(default="v2")
     agent_prompt_version: AllowedPromptVersion = Field(default="v3")
     faults: List[AllowedFaultTag] = Field(default_factory=list)

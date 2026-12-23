@@ -44,7 +44,7 @@ class ToolCallTrace:
     tool_name: str
     via_mcp: bool
     is_side_effect: bool
-    raw_arguments: Dict[str, Any]
+    raw_arguments: Dict[str, Any] = field(default_factory=dict)
     input_valid: bool = True
     output_schema_valid: bool = True
     confirmation_required: bool = False
@@ -66,10 +66,10 @@ class ToolCallTrace:
 class AgentStepTrace:
     """Запис одного кроку (ітерації) циклу агента."""
     step_number: int
-    llm_input_tokens: int
-    llm_output_tokens: int
-    llm_cost_usd: float
-    llm_latency_ms: float
+    llm_input_tokens: int = 0
+    llm_output_tokens: int = 0
+    llm_cost_usd: float = 0.0
+    llm_latency_ms: float = 0.0
     assistant_text: str = ""
     tool_calls: List[ToolCallTrace] = field(default_factory=list)
 

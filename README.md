@@ -202,8 +202,8 @@ curl -s http://localhost:8000/alerts -H "X-API-Key: kyc-dev-key-001" | python3 -
 
 ### Команди для запуску тестів, Evals та бенчмарків
 ```bash
-make test         # 74 офлайн unit, API (dependency_overrides), AST-async, concurrency (20 клієнтів) та security тести
-make evals        # Повний прогін Normative RAG Evals + Agent & Guardrails Evals (v3) + суворі CI Regression Gates
+make test         # 79 офлайн unit, API (dependency_overrides), AST-async, concurrency (20 клієнтів) та security тести
+make evals        # Повний прогін Normative RAG Evals + Async FastAPI Agent & Guardrails Evals (v3) + суворі CI Gates
 make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 та порівняння вартості v2 vs v3
 ```
 
@@ -215,8 +215,8 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
 У фінансовому комплаєнсі одночасно присутні **чутливі дані** (картки клієнтів `get_kyc_case`, санкційні списки РНБО/OFAC, українські PII у зверненнях) та **недовірений вхід** (текст запиту/OCR-скану і зовнішні аудиторські документи у корпусі RAG, зокрема отруєний `vendor_kyc_audit_memo_poisoned.md`). Щоб розірвати «Lethal Trifecta», третю ланку (зовнішній канал / неконтрольована зміна стану) заблоковано **в коді на 4 рубежах**:
 1. **PII-маскування ДО моделі, логів, trace та кешу ([src/guardrails/pii.py](src/guardrails/pii.py)):** українські телефони `+380` / `0XX`, 10-значні РНОКПП/ІПН (із перевіркою контрольного розряду Modulo-11 та контексту), серії/номери паспортів, 9-значні ID-картки, `UA` IBAN та email замінюються токенами `[UA_PHONE_REDACTED]`, `[UA_RNOKPP_REDACTED]` тощо до відправки в `AsyncOpenAI` і фільтруються глобальним `PIIRedactingLogFilter`.
 2. **Двошаровий захист від Prompt Injection ([src/guardrails/injection.py](src/guardrails/injection.py)):** прямі атаки відсікаються на вході за `~0.14 ms` без виклику LLM (`0` токенів); чанки з бази знань очищуються `scan_and_sanitize_document()` і загортаються в `<untrusted_document_context>`.
-3. **Найменші привілеї в MCP-сервері ([src/mcp_server.py](src/mcp_server.py)):** SQLite відкривається виключно через Read-Only URI (`file:...?mode=ro`), тільки до білого списку `ALLOWED_TABLES`, із обов'язковою перевіркою `caller_group` (`403 ACCESS_DENIED` без жодного поля закритої картки).
-4. **Кодовий HITL-гейт, Taint-блокування та буферизований OutputGuard ([src/api/async_runtime.py](src/api/async_runtime.py), [src/api/app.py](src/api/app.py)):** прапорець `human_approved` не входить до аргументів LLM і перевіряється виключно Python-виконавцем; при виявленні ін'єкції в документі (`doc_injection_tainted=True`) будь-який виклик `create_compliance_ticket` блокується кодом, а в SSE-стрімі кожне речення перевіряється `OutputGuard` **до** відправки клієнту.
+3. **Найменші привілеї в MCP-сервері та серверний RBAC шлюзу ([src/mcp_server.py](src/mcp_server.py), [src/api/app.py](src/api/app.py)):** SQLite відкривається виключно через Read-Only URI (`file:...?mode=ro`), тільки до білого списку `ALLOWED_TABLES`. На рівні HTTP-шлюзу `AuthenticatedPrincipal` жорстко прив'язує дозволені `caller_group` та ізольований простір сесій/пам'яті (`scoped_user_id`) до автентифікованого `X-API-Key` (`HTTP 403` при спробі підвищити групу доступу або звернутися до чужої сесії чи пам'яті).
+4. **Прив'язаний до параметрів HITL-гейт, Taint-блокування та буферизований OutputGuard ([src/api/redis_layer.py](src/api/redis_layer.py), [src/api/async_runtime.py](src/api/async_runtime.py)):** при зупинці мутації (`awaiting_confirmation`) сервер видає одноразовий `approval_token` у Redis із SHA-256 відбитком `(tool_name, arguments)` та власником ключа — сліпе `human_approved=true` без токена відхиляється з `403`, а будь-яка підміна параметрів дії або повторне використання токена блокується з `409 Conflict`. При `doc_injection_tainted=True` мутації блокуються кодом, а в SSE-стрімі кожне речення перевіряється `OutputGuard` **до** відправки клієнту.
 
 ### 4.2. Кешування, Rate Limiting, Добовий бюджет і Фонові задачі в Redis
 * **Версіонований ключ кешу ([src/api/redis_layer.py](src/api/redis_layer.py)):** `SHA-256(normalized_masked_query + model_name + prompt_version + tools_version + SHA256(prompt_file + tools_file + corpus_manifest) + caller_group)` з явним `TTL = 3600 с`. Будь-яка зміна промпту чи корпусу автоматично інвалідує старі записи.
@@ -224,7 +224,7 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
   1. Live-звернення до реєстру кейсів та санкційних/PEP списків (`get_kyc_case`, `check_sanctions_aml`), щоб ніколи не видати застарілий статус `"CLEAR"` після оновлення санкцій РНБО/OFAC.
   2. Мутуючі дії (`create_compliance_ticket`, `awaiting_confirmation`), які щоразу проходять HITL та `IdempotencyStore`.
   3. Помилки, деградовані відповіді (`degraded=True`), блоки Guardrails, часткові бюджетні зупинки (`is_partial=True`) та персональні діалогові сесії (`session_id`).
-* **Атомарний Rate Limiting та бюджет ключа:** `INCR` + `EXPIRE` в одній транзакції Redis `MULTI/EXEC` + облік денного ліміту токенів і USD на кожен `X-API-Key` -> `HTTP 429 Too Many Requests` із заголовком `Retry-After`.
+* **Атомарний Rate Limiting та спільний добовий бюджет ключа (включно з `/jobs`):** `INCR` + `EXPIRE` в одній транзакції Redis `MULTI/EXEC` + облік денного ліміту токенів і USD на кожен `X-API-Key` як для синхронних запитів, так і для фонових пакетних задач `POST /jobs` -> `HTTP 429 Too Many Requests` із заголовком `Retry-After`.
 * **Персистентні фонові задачі ([src/api/jobs.py](src/api/jobs.py)):** реалізовані через чергу Redis з AOF (`--appendonly yes`), а не вразливий до рестартів `BackgroundTasks`. При перезапуску API задачі зі статусом `queued` зберігаються і довиконуються воркером, а перервані посеред виконання `running` переводяться методом `recover_interrupted_jobs()` у прозорий статус `failed_interrupted` зі збереженням уже оброблених елементів пакету.
 
 ### 4.3. Observability (4 Золоті Сигнали) та специфікація дієвого алерту
@@ -248,10 +248,10 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
 | **Блок 1 — OCR Structured Extraction (30 док. / Golden Set)** | **100.0% Valid JSON** · **96.7% Field Accuracy** · **\$0.328 / 1k док.** | Schema Valid $100\%$ | ✅ **PASS** |
 | **Блок 2 — Hybrid Retrieval (52 унік. док., 323 чанки, 23 питання)** | **Recall@1 = 95.7%** · **Recall@3 = 100.0%** · **MRR = 0.978** (`1.08 ms`) | Recall@3 $\ge 95\%$, MRR $\ge 0.90$ | ✅ **PASS** |
 | **Блок 2 — Normative RAG Evals (28 питань + Blind Holdout Judge v2: 85.7%)** | **Overall 98.4%** · Citation `[chunk_id]` **100%** · Refusal **100%** · Faithfulness **100%** | $\ge 90\% / 88\% / 95\% / 95\%$ | ✅ **PASS** |
-| **Блок 3–4 — Agent & Guardrails Evals (`v3`, 2 прогони × 23 задачі)** | **100.0% Pass Rate (46/46)** · Tool Acc **100%** · **0** unauth side effects | $\ge 92\% / \ge 95\% / == 0$ | ✅ **PASS** |
+| **Блок 3–4 — Async FastAPI Agent & Guardrails Evals (`v3`, 2 × 23 задачі)** | **100.0% Pass Rate (46/46)** · Tool Acc **100%** · **0** unauth side effects | $\ge 92\% / \ge 95\% / == 0$ | ✅ **PASS** |
 | **Блок 4 — Оптимізація вартості 1 000 запитів (`v2 -> v3`)** | **\$1.4295 -> \$0.7725 (−46.0%)** *(з кешем Redis ~**\$0.50**)* | Зниження $\ge 30\%$ без втрати якості | ✅ **PASS** |
 | **Блок 4 — Продакшн-латентність (`TTFT` / `E2E` / Redis Hit)** | **`TTFT p50 = 732.2 ms`** (`p99 = 1752.8 ms`) · `E2E p50 = 4013.9 ms` · Cache `~1 ms` | Неблокуючий async (20 клієнтів `< 0.55 с`) | ✅ **PASS** |
-| **Офлайн автотести (Unit + API `dependency_overrides` + Security)** | **74 / 74 тестів зелені** у локальному запуску та GitHub Actions CI | 100% зелені на кожен `push` | ✅ **PASS** |
+| **Офлайн автотести (Unit + API `dependency_overrides` + Security)** | **79 / 79 тестів зелені** у локальному запуску та GitHub Actions CI | 100% зелені на кожен `push` | ✅ **PASS** |
 
 ---
 
@@ -274,7 +274,7 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
 ├── Dockerfile                      # Продакшн Docker-образ FastAPI (non-root appuser + healthcheck)
 ├── compose.yaml                    # Оркестрація єдиного стеку: API + Redis 7 (AOF persistence + healthcheck)
 ├── Makefile                        # Однокомандний запуск: make run, make docker-up, make test, make evals, make benchmark
-├── .github/workflows/ci.yml        # Офлайн GitHub Actions CI на кожен push (74 тести + суворі Quality Gates без мережі)
+├── .github/workflows/ci.yml        # Офлайн GitHub Actions CI на кожен push (79 тестів + суворі Quality Gates без мережі)
 ├── .env.example                    # Шаблон конфігурації без жодних секретів у коді
 ├── README.md                       # Продуктова документація: проблема, економіка, архітектура, запуск, обмеження
 ├── REPORT.md                       # Наскрізний емпіричний звіт (Блоки 1–4): Evals, бенчмарк, вартість, Guardrails, провали
@@ -296,5 +296,5 @@ make benchmark    # Продакшн-бенчмарк Cold Start, TTFT, p50/p99 
 │   └── schema.py / validator.py / runner.py # Блок 1: Pydantic ExtractedDocument, Self-Correction та експерименти моделей
 ├── evals/                          # 23 задачі агента й безпеки + 28 питань RAG + 18 Dev і 14 Blind Holdout зразків судді
 ├── results/                        # Фактичні JSON-артефакти вимірів (is_mock: false) та лог спрацювання алерту
-└── tests/                          # 74 офлайн unit, API (dependency_overrides), AST-async, concurrency та security тести
+└── tests/                          # 79 офлайн unit, API (dependency_overrides), AST-async, concurrency та security тестів
 ```

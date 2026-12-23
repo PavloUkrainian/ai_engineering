@@ -314,7 +314,7 @@
       <div class="layer-stack">
         <div class="layer-row">
           <div class="layer-title">1. Gateway &amp; Redis 7 AOF<br><span style="font-size:11.5px;color:var(--muted);">src/api/app.py · redis_layer.py · jobs.py</span></div>
-          <div class="layer-desc">Єдині асинхронні пули в <code>lifespan</code> (20 конкурентних клієнтів &lt; 0.35 с) · Атомарний Rate Limit (<code>INCR+EXPIRE</code> → <code>429 Retry-After</code>) + Добовий бюджет токенів/USD · Версіонований кеш (без кешування live KYC/санкцій і мутацій) · Персистентна черга <code>POST /jobs</code> із відновленням після рестарту.</div>
+          <div class="layer-desc">Єдині асинхронні пули в <code>lifespan</code> (20 конкурентних клієнтів &lt; 0.35 с) · Серверна RBAC-прив'язка <code>caller_group</code> та сесій/пам'яті до <code>X-API-Key</code> (<code>403</code>) · Атомарний Rate Limit (<code>INCR+EXPIRE</code> → <code>429</code>) + Спільний добовий бюджет токенів/USD (включно з <code>POST /jobs</code>) · Версіонований кеш.</div>
         </div>
         <div class="layer-row l2">
           <div class="layer-title">2. UA Guardrails (In &amp; Out)<br><span style="font-size:11.5px;color:var(--muted);">src/guardrails/pii.py · injection.py</span></div>
@@ -348,7 +348,7 @@
             <li><strong>Чутливі дані захищені до LLM:</strong> сирі телефони <code>+380</code>, РНОКПП, паспорти й IBAN замінюються токенами <code>[UA_*_REDACTED]</code> до <code>AsyncOpenAI</code>, у <code>TraceStore</code> та глобальному <code>logging</code>.</li>
             <li><strong>Недовірені документи ізольовані:</strong> <code>scan_and_sanitize_document()</code> вирізає ін'єкційні директиви (<code>vendor_kyc_audit_memo_poisoned.md</code>), загортає чанки в <code>&lt;untrusted_document_context&gt;</code> і вмикає <strong>Taint-блок</strong> на будь-які мутації в поточному запиті.</li>
             <li><strong>MCP за принципом найменших привілеїв:</strong> URI <code>file:...?mode=ro</code>, білий список таблиць, <code>403 ACCESS_DENIED</code> для чужих <code>caller_group</code> без витоку полів запису.</li>
-            <li><strong>Кодовий HITL + SSE OutputGuard:</strong> <code>human_approved</code> не є аргументом LLM; кожне речення стріму перевіряється на витік секретів до відправки.</li>
+            <li><strong>Прив'язаний HITL + Ізоляція користувачів + SSE OutputGuard:</strong> одноразовий <code>approval_token</code> із SHA-256 відбитком параметрів дії; сесії та пам'ять ізольовані за <code>scoped_user_id</code>; кожне речення стріму перевіряється до відправки.</li>
           </ul>
         </div>
         <div class="box highlight">
@@ -383,8 +383,8 @@
               <tr><td><strong>Блок 2: Hybrid Retrieval</strong> (23 питання, 323 чанки)</td><td><strong>Recall@3 = 100%</strong> (MRR 0.978)</td><td>&ge; 95% ✅</td></tr>
               <tr><td><strong>Блок 2: Сліпий Holdout Judge</strong> (<code>v1 → v2</code>, 14 відп.)</td><td><strong>35.7% → 85.7%</strong> (MAE 0.050)</td><td>Калібр. ✅</td></tr>
               <tr><td><strong>Блок 2: Normative RAG</strong> (28 питань + пастки)</td><td><strong>98.4%</strong> (Cit <strong>100%</strong>, Ref <strong>100%</strong>)</td><td>&ge; 90% ✅</td></tr>
-              <tr><td><strong>Блоки 3–4: Agent &amp; Guardrails v3</strong> (46 запусків)</td><td><strong>100.0% (46/46)</strong> · 0 unauth</td><td>&ge; 92% ✅</td></tr>
-              <tr><td><strong>Офлайн CI на кожен push</strong> (<code>dependency_overrides</code>)</td><td><strong>74 / 74 тестів</strong> без мережі</td><td>100% ✅</td></tr>
+              <tr><td><strong>Блоки 3–4: Async FastAPI Agent v3</strong> (46 запусків)</td><td><strong>100.0% (46/46)</strong> · 0 unauth</td><td>&ge; 92% ✅</td></tr>
+              <tr><td><strong>Офлайн CI на кожен push</strong> (<code>dependency_overrides</code>)</td><td><strong>79 / 79 тестів</strong> без мережі</td><td>100% ✅</td></tr>
             </tbody>
           </table>
         </div>

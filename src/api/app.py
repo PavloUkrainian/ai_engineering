@@ -16,6 +16,7 @@ FastAPI Production Gateway для DocAI / KYC Compliance Agent (Кейс 4: Hard
 
 import asyncio
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -23,7 +24,7 @@ from pathlib import Path
 import re
 import time
 import uuid
-from typing import Any, AsyncGenerator, Dict, Literal, Optional, Set
+from typing import Any, AsyncGenerator, Dict, FrozenSet, Literal, Optional, Set, get_args
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
@@ -37,17 +38,23 @@ from src.api.async_runtime import (
     AsyncFailoverLLMService,
     AsyncHybridRetriever,
     AsyncMCPStdioClient,
+    HitlApprovalBindingError,
+    SessionOwnershipError,
 )
 from src.api.demo_ui import DEMO_CONSOLE_HTML
 from src.api.jobs import RedisJobManager
 from src.api.redis_layer import (
+    RedisHITLApprovalStore,
     RedisRateLimiterAndBudget,
     RedisResponseCache,
+    compute_hitl_action_fingerprint,
     hash_api_key,
+    normalize_query_for_cache,
 )
 from src.api.schemas import (
     AlertItemSchema,
     AlertsListResponse,
+    AllowedCallerGroup,
     CostUsageSchema,
     FeedbackCreateRequest,
     FeedbackCreateResponse,
@@ -83,11 +90,115 @@ from src.observability.tracing import (
 install_global_log_pii_filter()
 logger = logging.getLogger(__name__)
 
+_VALID_CALLER_GROUPS: Set[str] = set(get_args(AllowedCallerGroup))
 
-def _parse_valid_api_keys() -> Set[str]:
-    raw = os.getenv("API_KEYS", "kyc-dev-key-001,kyc-analyst-key-002,kyc-loadtest-key-003")
-    keys = {k.strip() for k in raw.split(",") if k.strip()}
-    return keys or {"kyc-dev-key-001"}
+_BUILTIN_KEY_PROFILES: Dict[str, tuple[str, AllowedCallerGroup, FrozenSet[AllowedCallerGroup]]] = {
+    "kyc-dev-key-001": ("analyst_dev", "tier1_kyc", frozenset({"tier1_kyc"})),
+    "kyc-analyst-key-002": ("analyst_l1", "tier1_kyc", frozenset({"tier1_kyc"})),
+    "kyc-loadtest-key-003": ("analyst_load", "tier1_kyc", frozenset({"tier1_kyc"})),
+    "kyc-aml-key-004": (
+        "aml_officer_l2",
+        "aml_restricted_pep",
+        frozenset({"tier1_kyc", "aml_restricted_pep"}),
+    ),
+    "kyc-admin-key-005": (
+        "admin_mlro",
+        "compliance_admin",
+        frozenset({"tier1_kyc", "aml_restricted_pep", "compliance_admin"}),
+    ),
+}
+
+
+@dataclass(frozen=True)
+class AuthenticatedPrincipal:
+    """Серверна ідентичність автентифікованого API-ключа з прив'язаним user_id та дозволеними RBAC-групами."""
+
+    api_key: str
+    key_hash: str
+    key_prefix: str
+    user_id: str
+    default_group: AllowedCallerGroup
+    allowed_groups: FrozenSet[AllowedCallerGroup]
+
+    @property
+    def scoped_user_id(self) -> str:
+        return f"{self.key_hash}:{self.user_id}"
+
+    @property
+    def is_admin(self) -> bool:
+        return "compliance_admin" in self.allowed_groups
+
+
+def _expand_role_groups(role_spec: str) -> tuple[AllowedCallerGroup, FrozenSet[AllowedCallerGroup]]:
+    parts = [p.strip() for p in role_spec.split("|") if p.strip() in _VALID_CALLER_GROUPS]
+    if not parts:
+        return "tier1_kyc", frozenset({"tier1_kyc"})
+    primary: AllowedCallerGroup = parts[0]  # type: ignore[assignment]
+    if len(parts) == 1:
+        if primary == "compliance_admin":
+            return primary, frozenset({"tier1_kyc", "aml_restricted_pep", "compliance_admin"})
+        if primary == "aml_restricted_pep":
+            return primary, frozenset({"tier1_kyc", "aml_restricted_pep"})
+        return primary, frozenset({"tier1_kyc"})
+    return primary, frozenset(parts)  # type: ignore[arg-type]
+
+
+def _parse_api_key_principals() -> Dict[str, AuthenticatedPrincipal]:
+    """
+    Парсить `API_KEYS` у мапу `api_key -> AuthenticatedPrincipal`.
+    Підтримує як прості ключі (`key1,key2`, які отримують мінімальні права `tier1_kyc` та власний ізольований `user_id`),
+    так і структуровані серверні політики `key:role_or_groups[:user_id]`
+    (напр., `kyc-aml-key-004:aml_restricted_pep:aml_officer_l2`).
+    """
+    default_raw = (
+        "kyc-dev-key-001,kyc-analyst-key-002,kyc-loadtest-key-003,"
+        "kyc-aml-key-004:aml_restricted_pep:aml_officer_l2,"
+        "kyc-admin-key-005:compliance_admin:admin_mlro"
+    )
+    raw = os.getenv("API_KEYS", default_raw)
+    principals: Dict[str, AuthenticatedPrincipal] = {}
+
+    for token in raw.split(","):
+        item = token.strip()
+        if not item:
+            continue
+        segments = [s.strip() for s in item.split(":")]
+        raw_key = segments[0]
+        if not raw_key:
+            continue
+        k_hash = hash_api_key(raw_key)
+        k_pref = raw_key[:6]
+
+        if len(segments) >= 2 and segments[1]:
+            def_grp, allowed = _expand_role_groups(segments[1])
+            uid = segments[2] if (len(segments) >= 3 and segments[2]) else f"user_{k_hash[:8]}"
+        elif raw_key in _BUILTIN_KEY_PROFILES:
+            uid, def_grp, allowed = _BUILTIN_KEY_PROFILES[raw_key]
+        else:
+            uid = f"user_{k_hash[:8]}"
+            def_grp = "tier1_kyc"
+            allowed = frozenset({"tier1_kyc"})
+
+        principals[raw_key] = AuthenticatedPrincipal(
+            api_key=raw_key,
+            key_hash=k_hash,
+            key_prefix=k_pref,
+            user_id=uid,
+            default_group=def_grp,
+            allowed_groups=allowed,
+        )
+
+    if not principals:
+        k_hash = hash_api_key("kyc-dev-key-001")
+        principals["kyc-dev-key-001"] = AuthenticatedPrincipal(
+            api_key="kyc-dev-key-001",
+            key_hash=k_hash,
+            key_prefix="kyc-de",
+            user_id="analyst_dev",
+            default_group="tier1_kyc",
+            allowed_groups=frozenset({"tier1_kyc"}),
+        )
+    return principals
 
 
 async def _create_redis_connection() -> Any:
@@ -193,7 +304,9 @@ async def lifespan(app: FastAPI):
     daily_tok_budget = int(os.getenv("DAILY_TOKEN_BUDGET_PER_KEY", "250000"))
     daily_usd_budget = float(os.getenv("DAILY_USD_BUDGET_PER_KEY", "0.50"))
 
+    hitl_ttl = int(os.getenv("HITL_APPROVAL_TTL_SECONDS", "900"))
     response_cache = RedisResponseCache(redis_client=redis_client, ttl_seconds=cache_ttl)
+    hitl_store = RedisHITLApprovalStore(redis_client=redis_client, ttl_seconds=hitl_ttl)
     rate_limiter = RedisRateLimiterAndBudget(
         redis_client=redis_client,
         max_requests_per_window=rate_limit_rpm,
@@ -207,6 +320,7 @@ async def lifespan(app: FastAPI):
         rate_limiter=rate_limiter,
         metrics=metrics,
         trace_store=trace_store,
+        alerts=alerts,
     )
     await job_manager.start_worker()
 
@@ -221,6 +335,7 @@ async def lifespan(app: FastAPI):
     app.state.mcp_pool = mcp_pool
     app.state.orchestrator = orchestrator
     app.state.response_cache = response_cache
+    app.state.hitl_store = hitl_store
     app.state.rate_limiter = rate_limiter
     app.state.job_manager = job_manager
 
@@ -285,6 +400,10 @@ def get_response_cache(request: Request) -> RedisResponseCache:
     return request.app.state.response_cache
 
 
+def get_hitl_store(request: Request) -> RedisHITLApprovalStore:
+    return request.app.state.hitl_store
+
+
 def get_rate_limiter(request: Request) -> RedisRateLimiterAndBudget:
     return request.app.state.rate_limiter
 
@@ -292,34 +411,48 @@ def get_rate_limiter(request: Request) -> RedisRateLimiterAndBudget:
 def get_job_manager(
     request: Request,
     orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
+    rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
+    metrics: MetricsCollector = Depends(get_metrics),
+    trace_store: TraceStore = Depends(get_trace_store),
+    alerts: AlertManager = Depends(get_alert_manager),
 ) -> RedisJobManager:
     jm: RedisJobManager = request.app.state.job_manager
     jm.orchestrator = orchestrator
+    jm.rate_limiter = rate_limiter
+    jm.metrics = metrics
+    jm.trace_store = trace_store
+    jm.alerts = alerts
     return jm
 
 
-async def verify_api_key(
+async def verify_api_principal(
     request: Request,
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
     metrics: MetricsCollector = Depends(get_metrics),
-) -> str:
-    valid_keys = _parse_valid_api_keys()
-    if not x_api_key or x_api_key not in valid_keys:
+) -> AuthenticatedPrincipal:
+    principals = _parse_api_key_principals()
+    if not x_api_key or x_api_key not in principals:
         metrics.record_http_status(request.url.path, status.HTTP_401_UNAUTHORIZED)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Невалідний або відсутній заголовок X-API-Key.",
         )
-    return x_api_key
+    return principals[x_api_key]
+
+
+async def verify_api_key(
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
+) -> str:
+    return principal.api_key
 
 
 async def enforce_rate_and_budget(
     request: Request,
-    api_key: str = Depends(verify_api_key),
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
     metrics: MetricsCollector = Depends(get_metrics),
-) -> str:
-    decision = await rate_limiter.check_and_consume_request_slot(api_key=api_key)
+) -> AuthenticatedPrincipal:
+    decision = await rate_limiter.check_and_consume_request_slot(api_key=principal.api_key)
     if not decision.allowed:
         is_budget = "budget" in decision.reason
         metrics.record_client_throttle("daily_budget" if is_budget else "rate_limit")
@@ -341,7 +474,154 @@ async def enforce_rate_and_budget(
             },
             headers={"Retry-After": str(decision.retry_after_seconds)},
         )
-    return api_key
+    return principal
+
+
+def _authorize_caller_group(
+    principal: AuthenticatedPrincipal,
+    requested_group: Optional[AllowedCallerGroup],
+    request: Request,
+    metrics: MetricsCollector,
+) -> AllowedCallerGroup:
+    if requested_group is None:
+        return principal.default_group
+    if requested_group not in principal.allowed_groups:
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Доступ заборонено (403): автентифікований користувач '{principal.user_id}' "
+                f"(дозволені групи: {sorted(principal.allowed_groups)}) не має прав на групу '{requested_group}'."
+            ),
+        )
+    return requested_group
+
+
+def _authorize_user_id(
+    principal: AuthenticatedPrincipal,
+    requested_user_id: Optional[str],
+    request: Request,
+    metrics: MetricsCollector,
+) -> str:
+    if requested_user_id is None:
+        return principal.user_id
+    if requested_user_id != principal.user_id:
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Доступ заборонено (403): user_id '{requested_user_id}' не належить "
+                f"автентифікованому користувачу API-ключа ('{principal.user_id}')."
+            ),
+        )
+    return principal.user_id
+
+
+def _build_agent_limits(payload: QueryRequest) -> AgentLimits:
+    kwargs: Dict[str, Any] = {"max_steps": payload.max_steps}
+    if payload.max_tokens_budget is not None:
+        kwargs["max_tokens_budget"] = payload.max_tokens_budget
+    if payload.max_cost_usd is not None:
+        kwargs["max_cost_usd"] = payload.max_cost_usd
+    return AgentLimits(**kwargs)
+
+
+async def _resolve_hitl_approval(
+    payload: QueryRequest,
+    principal: AuthenticatedPrincipal,
+    effective_group: AllowedCallerGroup,
+    masked_query: str,
+    hitl_store: RedisHITLApprovalStore,
+    request: Request,
+    metrics: MetricsCollector,
+) -> Optional[Dict[str, Any]]:
+    has_hitl_fields = (
+        payload.human_approved is not None
+        or payload.confirmed_tool_name is not None
+        or payload.confirmed_arguments is not None
+    )
+    if payload.approval_token is None:
+        if has_hitl_fields:
+            metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Доступ заборонено (403): HITL-підтвердження не може передаватися без прив'язаного "
+                    "approval_token конкретної попередньо запропонованої дії."
+                ),
+            )
+        return None
+
+    pending = await hitl_store.get_pending(payload.approval_token)
+    if pending is None:
+        if await hitl_store.was_consumed(payload.approval_token):
+            metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Одноразовий approval_token вже був використаний (повторне виконання заблоковано).",
+            )
+        metrics.record_http_status(request.url.path, status.HTTP_404_NOT_FOUND)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Токен підтвердження approval_token не знайдено або термін його дії минув.",
+        )
+
+    if (
+        pending.get("owner_key_hash") != principal.key_hash
+        or pending.get("scoped_user_id") != principal.scoped_user_id
+    ):
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Доступ заборонено (403): approval_token належить іншому автентифікованому користувачу.",
+        )
+
+    if pending.get("caller_group") != effective_group:
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Доступ заборонено (403): група доступу запиту не збігається з групою запропонованої дії.",
+        )
+
+    if normalize_query_for_cache(masked_query) != pending.get("normalized_query"):
+        metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Невідповідність дії HITL (409): текст запиту було змінено відносно "
+                "попередньо запропонованої дії у approval_token."
+            ),
+        )
+
+    if payload.confirmed_tool_name is not None and payload.confirmed_tool_name != pending.get("tool_name"):
+        metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Невідповідність дії HITL (409): назва інструмента не збігається із запропонованою.",
+        )
+
+    if payload.confirmed_arguments is not None:
+        incoming_fp = compute_hitl_action_fingerprint(pending["tool_name"], payload.confirmed_arguments)
+        if incoming_fp != pending.get("action_fingerprint"):
+            metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Невідповідність параметрів HITL (409): передані аргументи не збігаються з "
+                    "попередньо запропонованими параметрами у approval_token."
+                ),
+            )
+
+    consumed = await hitl_store.consume_pending(payload.approval_token)
+    if consumed is None:
+        metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Одноразовий approval_token вже був використаний паралельним запитом.",
+        )
+
+    decision = True if payload.human_approved is None else bool(payload.human_approved)
+    return {**consumed, "decision": decision}
 
 
 def _merge_faults(req_faults: list[str]) -> FaultInjector:
@@ -406,9 +686,10 @@ async def query_agent_json(
     payload: QueryRequest,
     request: Request,
     response: Response,
-    api_key: str = Depends(enforce_rate_and_budget),
+    principal: AuthenticatedPrincipal = Depends(enforce_rate_and_budget),
     orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
     cache: RedisResponseCache = Depends(get_response_cache),
+    hitl_store: RedisHITLApprovalStore = Depends(get_hitl_store),
     rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
     metrics: MetricsCollector = Depends(get_metrics),
     trace_store: TraceStore = Depends(get_trace_store),
@@ -421,15 +702,33 @@ async def query_agent_json(
     metrics.inc_inflight()
 
     try:
-        # 1. Маскуємо PII до формування ключа кешу та до будь-яких логів
+        eff_group = _authorize_caller_group(principal, payload.caller_group, request, metrics)
+        eff_user_id = _authorize_user_id(principal, payload.user_id, request, metrics)
+        try:
+            orchestrator.session_store.assert_access(payload.session_id, principal.scoped_user_id)
+        except SessionOwnershipError as exc:
+            metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+        # 1. Маскуємо PII до формування ключа кешу, перевірки HITL та будь-яких логів
         pii_pre = PIIGuard.inspect_and_mask(payload.query)
+        approved_hitl_action = await _resolve_hitl_approval(
+            payload=payload,
+            principal=principal,
+            effective_group=eff_group,
+            masked_query=pii_pre.masked_text,
+            hitl_store=hitl_store,
+            request=request,
+            metrics=metrics,
+        )
         fault_inj = _merge_faults(list(payload.faults))
 
-        # 2. Перевірка кешу в Redis (лише якщо немає ін'єкції збоїв, сесії, human_approved чи bypass_cache)
+        # 2. Перевірка кешу в Redis (лише якщо немає ін'єкції збоїв, сесії, HITL чи bypass_cache)
         t_cache = time.perf_counter()
         cache_eligible_request = (
             not payload.bypass_cache
             and not payload.session_id
+            and approved_hitl_action is None
             and payload.human_approved is None
             and not fault_inj.active_faults
         )
@@ -438,7 +737,7 @@ async def query_agent_json(
             model_name=orchestrator.llm_service.model_name,
             prompt_version=payload.prompt_version,
             tools_version=payload.prompt_version,
-            caller_group=payload.caller_group,
+            caller_group=eff_group,
         )
 
         cached_hit: Optional[Dict[str, Any]] = None
@@ -495,8 +794,10 @@ async def query_agent_json(
                     trace_id=trace_id,
                     timestamp=utc_now_iso(),
                     endpoint="POST /query",
-                    api_key_prefix=api_key[:6],
-                    caller_group=payload.caller_group,
+                    api_key_prefix=principal.key_prefix,
+                    owner_key_hash=principal.key_hash,
+                    user_id=eff_user_id,
+                    caller_group=eff_group,
                     masked_query=pii_pre.masked_text,
                     masked_answer_preview=cached_resp.answer[:300],
                     status="cached",
@@ -518,20 +819,49 @@ async def query_agent_json(
             return cached_resp
 
         # 3. Виконання повного асинхронного пайплайну з Guardrails та Failover
-        limits = AgentLimits(max_steps=payload.max_steps)
-        outcome = await orchestrator.execute_query(
-            raw_query=payload.query,
-            user_id=payload.user_id,
-            caller_group=payload.caller_group,
-            session_id=payload.session_id,
-            prompt_version=payload.prompt_version,
-            tools_version=payload.prompt_version,
-            limits=limits,
-            fault_injector=fault_inj,
-            human_approved=payload.human_approved,
-            trace_id=trace_id,
-            stale_cached_answer_getter=lambda: cache.get_stale_for_failover(cache_key),
-        )
+        limits = _build_agent_limits(payload)
+        try:
+            outcome = await orchestrator.execute_query(
+                raw_query=payload.query,
+                user_id=principal.scoped_user_id,
+                caller_group=eff_group,
+                session_id=payload.session_id,
+                owner_scope=principal.scoped_user_id,
+                prompt_version=payload.prompt_version,
+                tools_version=payload.prompt_version,
+                limits=limits,
+                fault_injector=fault_inj,
+                human_approved=payload.human_approved if approved_hitl_action is not None else None,
+                approved_hitl_action=approved_hitl_action,
+                trace_id=trace_id,
+                stale_cached_answer_getter=lambda: cache.get_stale_for_failover(cache_key),
+            )
+        except SessionOwnershipError as exc:
+            metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        except HitlApprovalBindingError as exc:
+            metrics.record_http_status(request.url.path, status.HTTP_409_CONFLICT)
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+        if outcome.stop_reason == "awaiting_confirmation" and outcome.pending_confirmation is not None:
+            hitl_rec = await hitl_store.create_pending_approval(
+                owner_key_hash=principal.key_hash,
+                scoped_user_id=principal.scoped_user_id,
+                caller_group=eff_group,
+                masked_query=outcome.masked_query,
+                tool_name=outcome.pending_confirmation["tool_name"],
+                arguments=outcome.pending_confirmation["arguments"],
+                tool_call_id=outcome.pending_confirmation.get("tool_call_id", "call_hitl_1"),
+            )
+            outcome.pending_confirmation = {
+                "state": "awaiting_confirmation",
+                "approval_token": hitl_rec["approval_token"],
+                "action_fingerprint": hitl_rec["action_fingerprint"],
+                "tool_name": hitl_rec["tool_name"],
+                "arguments": hitl_rec["arguments"],
+                "expires_in_seconds": hitl_rec["expires_in_seconds"],
+            }
+
         outcome.latency_breakdown.cache_lookup_ms = cache_lookup_ms
         outcome.latency_breakdown.total_e2e_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         outcome.spans.insert(
@@ -550,12 +880,12 @@ async def query_agent_json(
             + outcome.cost_breakdown.llm_output_tokens
             + outcome.cost_breakdown.embedding_tokens
         )
-        _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage(
-            api_key=api_key,
+        _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage_by_hash(
+            key_hash=principal.key_hash,
             tokens_used=tot_tokens,
             cost_usd=outcome.cost_breakdown.total_cost_usd,
         )
-        key_prefix = api_key[:6]
+        key_prefix = principal.key_prefix
         metrics.update_key_budget_utilization(key_prefix, util_pct)
         alerts.check_key_budget_burn(
             api_key_prefix=key_prefix,
@@ -624,7 +954,9 @@ async def query_agent_json(
                 timestamp=utc_now_iso(),
                 endpoint="POST /query",
                 api_key_prefix=key_prefix,
-                caller_group=payload.caller_group,
+                owner_key_hash=principal.key_hash,
+                user_id=eff_user_id,
+                caller_group=eff_group,
                 masked_query=outcome.masked_query,
                 masked_answer_preview=outcome.answer[:300],
                 status=outcome.status,
@@ -682,15 +1014,35 @@ def _format_sse(event: str, data: Dict[str, Any]) -> str:
 async def query_agent_sse_stream(
     payload: QueryRequest,
     request: Request,
-    api_key: str = Depends(enforce_rate_and_budget),
+    principal: AuthenticatedPrincipal = Depends(enforce_rate_and_budget),
     orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
     cache: RedisResponseCache = Depends(get_response_cache),
+    hitl_store: RedisHITLApprovalStore = Depends(get_hitl_store),
     rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
     metrics: MetricsCollector = Depends(get_metrics),
     trace_store: TraceStore = Depends(get_trace_store),
     alerts: AlertManager = Depends(get_alert_manager),
 ) -> StreamingResponse:
     """Відповідь стрімом через Server-Sent Events (`text/event-stream`) із живим стрімінгом токенів та етапів."""
+    eff_group = _authorize_caller_group(principal, payload.caller_group, request, metrics)
+    eff_user_id = _authorize_user_id(principal, payload.user_id, request, metrics)
+    try:
+        orchestrator.session_store.assert_access(payload.session_id, principal.scoped_user_id)
+    except SessionOwnershipError as exc:
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    pii_pre = PIIGuard.inspect_and_mask(payload.query)
+    approved_hitl_action = await _resolve_hitl_approval(
+        payload=payload,
+        principal=principal,
+        effective_group=eff_group,
+        masked_query=pii_pre.masked_text,
+        hitl_store=hitl_store,
+        request=request,
+        metrics=metrics,
+    )
+
     trace_id = f"tr_{uuid.uuid4().hex[:12]}"
     metrics.record_http_status(request.url.path, status.HTTP_200_OK)
 
@@ -699,11 +1051,11 @@ async def query_agent_sse_stream(
         metrics.inc_inflight()
         queue: asyncio.Queue[Optional[str]] = asyncio.Queue()
 
-        pii_pre = PIIGuard.inspect_and_mask(payload.query)
         fault_inj = _merge_faults(list(payload.faults))
         cache_eligible_request = (
             not payload.bypass_cache
             and not payload.session_id
+            and approved_hitl_action is None
             and payload.human_approved is None
             and not fault_inj.active_faults
         )
@@ -712,7 +1064,7 @@ async def query_agent_sse_stream(
             model_name=orchestrator.llm_service.model_name,
             prompt_version=payload.prompt_version,
             tools_version=payload.prompt_version,
-            caller_group=payload.caller_group,
+            caller_group=eff_group,
         )
 
         try:
@@ -799,14 +1151,16 @@ async def query_agent_sse_stream(
                 try:
                     return await orchestrator.execute_query(
                         raw_query=payload.query,
-                        user_id=payload.user_id,
-                        caller_group=payload.caller_group,
+                        user_id=principal.scoped_user_id,
+                        caller_group=eff_group,
                         session_id=payload.session_id,
+                        owner_scope=principal.scoped_user_id,
                         prompt_version=payload.prompt_version,
                         tools_version=payload.prompt_version,
-                        limits=AgentLimits(max_steps=payload.max_steps),
+                        limits=_build_agent_limits(payload),
                         fault_injector=fault_inj,
-                        human_approved=payload.human_approved,
+                        human_approved=payload.human_approved if approved_hitl_action is not None else None,
+                        approved_hitl_action=approved_hitl_action,
                         trace_id=trace_id,
                         on_token_delta=_on_delta,
                         on_stage_event=_on_stage,
@@ -823,6 +1177,25 @@ async def query_agent_sse_stream(
                 yield item
 
             outcome = await task
+            if outcome.stop_reason == "awaiting_confirmation" and outcome.pending_confirmation is not None:
+                hitl_rec = await hitl_store.create_pending_approval(
+                    owner_key_hash=principal.key_hash,
+                    scoped_user_id=principal.scoped_user_id,
+                    caller_group=eff_group,
+                    masked_query=outcome.masked_query,
+                    tool_name=outcome.pending_confirmation["tool_name"],
+                    arguments=outcome.pending_confirmation["arguments"],
+                    tool_call_id=outcome.pending_confirmation.get("tool_call_id", "call_hitl_1"),
+                )
+                outcome.pending_confirmation = {
+                    "state": "awaiting_confirmation",
+                    "approval_token": hitl_rec["approval_token"],
+                    "action_fingerprint": hitl_rec["action_fingerprint"],
+                    "tool_name": hitl_rec["tool_name"],
+                    "arguments": hitl_rec["arguments"],
+                    "expires_in_seconds": hitl_rec["expires_in_seconds"],
+                }
+
             if outcome.injection_blocked or stream_blocked:
                 sentence_buffer = ""
                 if not sent_any_token:
@@ -846,12 +1219,12 @@ async def query_agent_sse_stream(
                 + outcome.cost_breakdown.llm_output_tokens
                 + outcome.cost_breakdown.embedding_tokens
             )
-            _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage(
-                api_key=api_key,
+            _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage_by_hash(
+                key_hash=principal.key_hash,
                 tokens_used=tot_tokens,
                 cost_usd=outcome.cost_breakdown.total_cost_usd,
             )
-            key_prefix = api_key[:6]
+            key_prefix = principal.key_prefix
             metrics.update_key_budget_utilization(key_prefix, util_pct)
             alerts.check_key_budget_burn(
                 api_key_prefix=key_prefix,
@@ -916,7 +1289,9 @@ async def query_agent_sse_stream(
                     timestamp=utc_now_iso(),
                     endpoint="POST /query/stream",
                     api_key_prefix=key_prefix,
-                    caller_group=payload.caller_group,
+                    owner_key_hash=principal.key_hash,
+                    user_id=eff_user_id,
+                    caller_group=eff_group,
                     masked_query=outcome.masked_query,
                     masked_answer_preview=outcome.answer[:300],
                     status=outcome.status,
@@ -948,6 +1323,7 @@ async def query_agent_sse_stream(
                     "degraded": outcome.degraded,
                     "tools_called": outcome.tools_called,
                     "citations": outcome.citations,
+                    "pending_confirmation": outcome.pending_confirmation,
                     "answer": outcome.answer,
                     "latency_ms": outcome.latency_breakdown.to_dict(),
                     "usage": outcome.cost_breakdown.to_dict(),
@@ -977,16 +1353,19 @@ async def query_agent_sse_stream(
 async def create_background_job(
     payload: JobCreateRequest,
     request: Request,
-    api_key: str = Depends(enforce_rate_and_budget),
+    principal: AuthenticatedPrincipal = Depends(enforce_rate_and_budget),
     job_manager: RedisJobManager = Depends(get_job_manager),
     metrics: MetricsCollector = Depends(get_metrics),
 ) -> JobCreateResponse:
     """Постановка довгої пакетної комплаєнс-задачі у фонову Redis-чергу (`202 Accepted`)."""
+    eff_group = _authorize_caller_group(principal, payload.caller_group, request, metrics)
+    eff_user_id = _authorize_user_id(principal, payload.user_id, request, metrics)
     record = await job_manager.enqueue_job(
-        api_key=api_key,
+        api_key=principal.api_key,
         queries=payload.queries,
-        user_id=payload.user_id,
-        caller_group=payload.caller_group,
+        user_id=eff_user_id,
+        scoped_user_id=principal.scoped_user_id,
+        caller_group=eff_group,
         prompt_version=payload.prompt_version,
     )
     metrics.record_http_status(request.url.path, status.HTTP_202_ACCEPTED)
@@ -1004,7 +1383,7 @@ async def create_background_job(
 async def get_background_job_status(
     job_id: str,
     request: Request,
-    api_key: str = Depends(verify_api_key),
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     job_manager: RedisJobManager = Depends(get_job_manager),
     metrics: MetricsCollector = Depends(get_metrics),
 ) -> JobStatusResponse:
@@ -1014,7 +1393,7 @@ async def get_background_job_status(
         metrics.record_http_status(request.url.path, status.HTTP_404_NOT_FOUND)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Задачу '{job_id}' не знайдено.")
 
-    if record.get("owner_key_hash") != hash_api_key(api_key):
+    if record.get("owner_key_hash") != principal.key_hash:
         metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1041,17 +1420,28 @@ async def get_background_job_status(
 async def submit_user_feedback(
     payload: FeedbackCreateRequest,
     request: Request,
-    api_key: str = Depends(verify_api_key),
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
+    trace_store: TraceStore = Depends(get_trace_store),
     metrics: MetricsCollector = Depends(get_metrics),
 ) -> FeedbackCreateResponse:
+    _authorize_user_id(principal, payload.user_id, request, metrics)
+
+    existing_trace = trace_store.get_trace(payload.trace_id)
+    if existing_trace is not None and existing_trace.get("owner_key_hash") not in ("", principal.key_hash):
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Доступ заборонено (403): trace_id належить іншому автентифікованому користувачу.",
+        )
+
     masked_q = PIIGuard.mask_text(payload.query)
     masked_ans = PIIGuard.mask_text(payload.original_answer)
     masked_corr = PIIGuard.mask_text(payload.correction) if payload.correction else None
 
     try:
         rec = orchestrator.feedback_manager.submit_feedback(
-            user_id=payload.user_id,
+            user_id=principal.scoped_user_id,
             query=masked_q,
             original_answer=masked_ans,
             rating=payload.rating,
@@ -1086,7 +1476,7 @@ async def get_system_metrics(
 
 @app.get("/alerts", response_model=AlertsListResponse, tags=["Observability"])
 async def get_fired_alerts(
-    api_key: str = Depends(verify_api_key),
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     alerts: AlertManager = Depends(get_alert_manager),
 ) -> AlertsListResponse:
     return AlertsListResponse(alerts=[AlertItemSchema(**a) for a in alerts.list_alerts(limit=50)])
@@ -1095,21 +1485,33 @@ async def get_fired_alerts(
 @app.get("/traces", response_model=TracesListResponse, tags=["Observability"])
 async def list_recent_traces(
     limit: int = Query(default=20, ge=1, le=100),
-    api_key: str = Depends(verify_api_key),
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     trace_store: TraceStore = Depends(get_trace_store),
 ) -> TracesListResponse:
-    return TracesListResponse(traces=[TraceRecordSchema(**t) for t in trace_store.list_recent(limit=limit)])
+    owner_filter = None if principal.is_admin else principal.key_hash
+    return TracesListResponse(
+        traces=[TraceRecordSchema(**t) for t in trace_store.list_recent(limit=limit, owner_key_hash=owner_filter)]
+    )
 
 
 @app.get("/traces/{trace_id}", response_model=TraceRecordSchema, tags=["Observability"])
 async def get_single_trace(
     trace_id: str,
-    api_key: str = Depends(verify_api_key),
+    request: Request,
+    principal: AuthenticatedPrincipal = Depends(verify_api_principal),
     trace_store: TraceStore = Depends(get_trace_store),
+    metrics: MetricsCollector = Depends(get_metrics),
 ) -> TraceRecordSchema:
     tr = trace_store.get_trace(trace_id)
     if tr is None:
+        metrics.record_http_status(request.url.path, status.HTTP_404_NOT_FOUND)
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Trace '{trace_id}' не знайдено.")
+    if not principal.is_admin and tr.get("owner_key_hash") not in ("", principal.key_hash):
+        metrics.record_http_status(request.url.path, status.HTTP_403_FORBIDDEN)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Доступ заборонено (403): trace належить іншому автентифікованому користувачу.",
+        )
     return TraceRecordSchema(**tr)
 
 
@@ -1119,7 +1521,7 @@ async def extract_and_audit_document(
     payload: OCRIntakeRequest,
     request: Request,
     response: Response,
-    api_key: str = Depends(enforce_rate_and_budget),
+    principal: AuthenticatedPrincipal = Depends(enforce_rate_and_budget),
     orchestrator: AsyncComplianceOrchestrator = Depends(get_orchestrator),
     rate_limiter: RedisRateLimiterAndBudget = Depends(get_rate_limiter),
     metrics: MetricsCollector = Depends(get_metrics),
@@ -1138,14 +1540,16 @@ async def extract_and_audit_document(
     metrics.inc_inflight()
 
     try:
+        eff_group = _authorize_caller_group(principal, payload.caller_group, request, metrics)
+        eff_user_id = _authorize_user_id(principal, payload.user_id, request, metrics)
         fault_inj = _merge_faults(list(payload.faults))
         outcome = await orchestrator.execute_ocr_intake(
             raw_ocr_text=payload.ocr_text,
             run_compliance_check=payload.run_compliance_check,
             compliance_question=payload.compliance_question,
             case_id=payload.case_id,
-            user_id=payload.user_id,
-            caller_group=payload.caller_group,
+            user_id=principal.scoped_user_id,
+            caller_group=eff_group,
             extraction_prompt_version=payload.extraction_prompt_version,
             agent_prompt_version=payload.agent_prompt_version,
             fault_injector=fault_inj,
@@ -1157,12 +1561,12 @@ async def extract_and_audit_document(
             + outcome.cost_breakdown.llm_output_tokens
             + outcome.cost_breakdown.embedding_tokens
         )
-        _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage(
-            api_key=api_key,
+        _, new_usd, util_pct = await rate_limiter.record_token_and_cost_usage_by_hash(
+            key_hash=principal.key_hash,
             tokens_used=tot_tokens,
             cost_usd=outcome.cost_breakdown.total_cost_usd,
         )
-        key_prefix = api_key[:6]
+        key_prefix = principal.key_prefix
         metrics.update_key_budget_utilization(key_prefix, util_pct)
         alerts.check_key_budget_burn(
             api_key_prefix=key_prefix,
@@ -1202,7 +1606,9 @@ async def extract_and_audit_document(
                 timestamp=utc_now_iso(),
                 endpoint="POST /extract",
                 api_key_prefix=key_prefix,
-                caller_group=payload.caller_group,
+                owner_key_hash=principal.key_hash,
+                user_id=eff_user_id,
+                caller_group=eff_group,
                 masked_query=outcome.masked_ocr_preview,
                 masked_answer_preview=ans_preview,
                 status=outcome.status,

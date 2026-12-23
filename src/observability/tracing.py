@@ -84,6 +84,8 @@ class ProductionTrace:
     stop_reason: str
     model_used: str
     prompt_version: str
+    owner_key_hash: str = ""
+    user_id: str = ""
     cache_hit: bool = False
     fallback_used: bool = False
     fallback_reason: Optional[str] = None
@@ -132,9 +134,11 @@ class TraceStore:
         with self._lock:
             return self._by_id.get(trace_id)
 
-    def list_recent(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def list_recent(self, limit: int = 20, owner_key_hash: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._lock:
             items = list(self._recent)
+        if owner_key_hash is not None:
+            items = [t for t in items if t.get("owner_key_hash") == owner_key_hash]
         return list(reversed(items[-limit:]))
 
 

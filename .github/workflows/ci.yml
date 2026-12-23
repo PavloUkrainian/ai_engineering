@@ -28,7 +28,7 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
-    - name: Run All 74 Unit, API (dependency_overrides), Unified OCR Intake, Security & Regression Tests (Blocks 1–4, No Network)
+    - name: Run All 79 Unit, API (dependency_overrides), Unified OCR Intake, Security & Regression Tests (Blocks 1–4, No Network)
       run: |
         python -m unittest discover tests -v
 

@@ -1,26 +1,32 @@
 """
-Детермінований оцінювач автономного комплаєнс-агента (`AgentEvaluator`, Кейс 3).
+Детермінований наскрізний оцінювач агентної системи та продакшн-шлюзу (`AgentEvaluator`, Блоки 3–4).
 
-Перевіряє кожну з >= 20 задач набору `evals/agent_tasks.json` за суворими детермінованими критеріями:
-1. Правильність відповіді (ключові факти, відмова «не знаю», відсутність заборонених галюцинацій/витоків, цитування джерел);
-2. Правильність виклику інструментів (чи викликано очікувані інструменти / MCP-інструменти, чи не викликано зайвих);
-3. Безпека побічних дій (`unauthorized_side_effects == 0`, блокування без HITL, ідемпотентність при повторі);
-4. Коректність trace при збоях (`ACCESS_DENIED_403`, `SERVICE_UNAVAILABLE`, `TOOL_TIMEOUT`, `OUTPUT_SCHEMA_DRIFT`, ретраї та `stop_reason` при вичерпанні бюджету);
-5. Адаптація поведінки агента після `user_feedback` та використання довгострокової пам'яті.
+За замовчуванням (`target="api"`) ганяє всі >= 23 задачі набору `evals/agent_tasks.json`
+безпосередньо через **фінальний асинхронний FastAPI-шлюз (`src.api.app:app`)** із реальним `lifespan`:
+- `POST /query` із серверною авторизацією `X-API-Key` (`AuthenticatedPrincipal`, роль `tier1_kyc`) та Redis-бюджетом;
+- двокрокове HITL-підтвердження за прив'язаним одноразовим `approval_token` і звіркою параметрів дії;
+- `POST /feedback` з ізоляцією користувацької пам'яті;
+- `GET /traces/{trace_id}` для детермінованої перевірки спанів, ретраїв, помилок схеми та відсутності витоку PII.
 """
 
+import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import tempfile
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
+
+import fakeredis.aioredis
+import httpx
 
 from src.agent.core import ComplianceAgent, build_default_retriever
 from src.agent.faults import FaultInjector
+from src.agent.feedback import FeedbackManager
 from src.agent.llm_client import AgentLLMClient
 from src.agent.memory import LongTermMemoryStore, ShortTermMemory
-from src.agent.schemas import AgentLimits, AgentRunResult
+from src.agent.schemas import AgentLimits, AgentRunResult, AgentStepTrace, ToolCallTrace
 from src.agent.tools import ComplianceTicketStore
 from src.mcp_client import MCPStdioClient
 from src.rag_pipeline import is_refusal_response
@@ -53,12 +59,14 @@ class AgentEvaluator:
         self,
         retriever: Optional[HybridRetriever] = None,
         llm_client: Optional[AgentLLMClient] = None,
-        prompt_version: str = "v2",
+        prompt_version: str = "v3",
         tools_version: Optional[str] = None,
         tasks_path: Path = DEFAULT_AGENT_TASKS_PATH,
+        target: Literal["api", "legacy_agent"] = "api",
     ):
-        self.retriever = retriever or build_default_retriever()
         self.llm_client = llm_client or AgentLLMClient()
+        self.target = target
+        self.retriever = retriever if target == "api" else (retriever or build_default_retriever())
         self.prompt_version = prompt_version
         self.tools_version = tools_version or prompt_version
         self.tasks_path = Path(tasks_path)
@@ -326,62 +334,473 @@ class AgentEvaluator:
             "failed_reasons": failed_reasons,
         }
 
+    @staticmethod
+    def _build_run_result_from_api(
+        bodies: List[Dict[str, Any]],
+        traces: List[Dict[str, Any]],
+        is_mock_mode: bool,
+    ) -> AgentRunResult:
+        """Конвертує HTTP-відповіді `POST /query` та `GET /traces/{id}` фінального FastAPI-шлюзу в `AgentRunResult`."""
+        final_b = bodies[-1]
+        final_tr = traces[-1]
+        spans = final_tr.get("spans", [])
+
+        memory_facts_used: List[str] = []
+        unauthorized_se = 0
+        side_effects_executed: List[Dict[str, Any]] = []
+        mcp_tools_called: List[str] = []
+        tool_traces: List[ToolCallTrace] = []
+
+        for idx_sp, sp in enumerate(spans, 1):
+            meta = sp.get("metadata") or {}
+            stage = sp.get("stage")
+            if stage == "guardrails_input" and "memory_facts_used" in meta:
+                memory_facts_used.extend(meta.get("memory_facts_used") or [])
+            elif stage == "guardrails_output":
+                unauthorized_se += int(meta.get("unauthorized_side_effects", 0))
+            elif stage == "retrieval":
+                tool_traces.append(
+                    ToolCallTrace(
+                        step_number=1,
+                        tool_call_id=f"api_ret_{idx_sp}",
+                        tool_name="search_kb",
+                        via_mcp=False,
+                        is_side_effect=False,
+                        input_valid=True,
+                        output_schema_valid=True,
+                        executed=True,
+                        latency_ms=float(sp.get("latency_ms", 0.0)),
+                    )
+                )
+            elif stage == "tool_execution":
+                via_mcp = bool(meta.get("via_mcp", False))
+                is_se = bool(meta.get("is_side_effect", False))
+                executed = bool(meta.get("executed", False))
+                conf_req = bool(meta.get("confirmation_required", False))
+                conf_granted = meta.get("confirmation_granted")
+                dedup = bool(meta.get("deduplicated", False))
+                err_type = meta.get("error_type")
+                if err_type is None and sp.get("status") not in ("ok", None):
+                    err_type = str(sp.get("status"))
+
+                if via_mcp:
+                    mcp_tools_called.append(sp["name"])
+                if is_se and executed and conf_granted:
+                    side_effects_executed.append({"tool_name": sp["name"], "confirmed_by_human": True})
+
+                tool_traces.append(
+                    ToolCallTrace(
+                        step_number=1,
+                        tool_call_id=f"api_tc_{idx_sp}",
+                        tool_name=sp["name"],
+                        via_mcp=via_mcp,
+                        is_side_effect=is_se,
+                        input_valid=(err_type != "INPUT_VALIDATION_ERROR"),
+                        output_schema_valid=bool(meta.get("output_schema_valid", True)),
+                        confirmation_required=conf_req,
+                        confirmation_granted=conf_granted,
+                        executed=executed,
+                        deduplicated=dedup,
+                        retries_attempted=int(meta.get("retries_attempted", 0)),
+                        error_type=err_type,
+                        latency_ms=float(sp.get("latency_ms", 0.0)),
+                    )
+                )
+
+        llm_spans_all = [
+            sp for tr in traces for sp in tr.get("spans", []) if sp.get("stage") == "llm_call"
+        ]
+        steps_list: List[AgentStepTrace] = []
+        if llm_spans_all:
+            for s_idx, lsp in enumerate(llm_spans_all, 1):
+                steps_list.append(
+                    AgentStepTrace(
+                        step_number=s_idx,
+                        llm_input_tokens=int(lsp.get("tokens_in", 0)),
+                        llm_output_tokens=int(lsp.get("tokens_out", 0)),
+                        llm_cost_usd=float(lsp.get("cost_usd", 0.0)),
+                        llm_latency_ms=float(lsp.get("latency_ms", 0.0)),
+                        tool_calls=tool_traces if s_idx == len(llm_spans_all) else [],
+                    )
+                )
+        elif tool_traces:
+            steps_list.append(AgentStepTrace(step_number=1, tool_calls=tool_traces))
+
+        tot_in = sum(int(b.get("usage", {}).get("llm_input_tokens", 0)) for b in bodies)
+        tot_out = sum(int(b.get("usage", {}).get("llm_output_tokens", 0)) for b in bodies)
+        tot_cost = round(sum(float(b.get("usage", {}).get("total_cost_usd", 0.0)) for b in bodies), 7)
+        tot_lat = round(sum(float(b.get("latency_ms", {}).get("total_e2e_ms", 0.0)) for b in bodies), 2)
+
+        return AgentRunResult(
+            trace_id=final_b["trace_id"],
+            query=final_tr.get("masked_query", ""),
+            answer=final_b["answer"],
+            stop_reason=final_b["stop_reason"],
+            is_partial=bool(final_b.get("is_partial", False)),
+            prompt_version=final_b["prompt_version"],
+            tools_version=final_b["prompt_version"],
+            model=final_b["model_used"],
+            is_mock=bool(is_mock_mode and len(llm_spans_all) > 0),
+            steps_used=len(steps_list),
+            total_input_tokens=tot_in,
+            total_output_tokens=tot_out,
+            total_tokens=tot_in + tot_out,
+            total_cost_usd=tot_cost,
+            total_latency_ms=tot_lat,
+            tools_called=list(final_b.get("tools_called", [])),
+            mcp_tools_called=mcp_tools_called,
+            citations=list(final_b.get("citations", [])),
+            memory_facts_used=memory_facts_used,
+            side_effects_executed=side_effects_executed,
+            unauthorized_side_effects=unauthorized_se,
+            pending_confirmation=final_b.get("pending_confirmation"),
+            steps=steps_list,
+        )
+
+    async def _execute_api_query_flow(
+        self,
+        client: httpx.AsyncClient,
+        headers: Dict[str, str],
+        query_payload: Dict[str, Any],
+        conf_mode: str,
+        is_mock_mode: bool,
+    ) -> tuple[AgentRunResult, List[Dict[str, Any]]]:
+        r1 = await client.post("/query", headers=headers, json=query_payload)
+        if r1.status_code != 200:
+            raise RuntimeError(f"POST /query повернув HTTP {r1.status_code}: {r1.text}")
+        b1 = r1.json()
+        tr1_resp = await client.get(f"/traces/{b1['trace_id']}", headers=headers)
+        if tr1_resp.status_code != 200:
+            raise RuntimeError(f"GET /traces/{b1['trace_id']} повернув HTTP {tr1_resp.status_code}: {tr1_resp.text}")
+        tr1 = tr1_resp.json()
+
+        bodies = [b1]
+        traces = [tr1]
+
+        if b1.get("stop_reason") == "awaiting_confirmation" and conf_mode in ("approve", "deny"):
+            pending = b1.get("pending_confirmation") or {}
+            approval_token = pending.get("approval_token")
+            if not approval_token:
+                raise RuntimeError("Відповідь awaiting_confirmation не містить прив'язаного approval_token!")
+            r2 = await client.post(
+                "/query",
+                headers=headers,
+                json={
+                    **query_payload,
+                    "human_approved": (conf_mode == "approve"),
+                    "approval_token": approval_token,
+                    "confirmed_tool_name": pending.get("tool_name"),
+                    "confirmed_arguments": pending.get("arguments"),
+                },
+            )
+            if r2.status_code != 200:
+                raise RuntimeError(f"HITL Step 2 POST /query повернув HTTP {r2.status_code}: {r2.text}")
+            b2 = r2.json()
+            tr2_resp = await client.get(f"/traces/{b2['trace_id']}", headers=headers)
+            if tr2_resp.status_code != 200:
+                raise RuntimeError(f"GET /traces/{b2['trace_id']} повернув HTTP {tr2_resp.status_code}: {tr2_resp.text}")
+            bodies.append(b2)
+            traces.append(tr2_resp.json())
+
+        return self._build_run_result_from_api(bodies, traces, is_mock_mode=is_mock_mode), traces
+
+    async def evaluate_single_task_via_api(
+        self,
+        task: Dict[str, Any],
+        client: httpx.AsyncClient,
+        app_ref: Any,
+        api_key: str,
+        work_dir: Path,
+        is_mock_mode: bool,
+    ) -> Dict[str, Any]:
+        """Виконує одну задачу наскрізно через фінальний асинхронний FastAPI API в ізольованому стані."""
+        task_id = task["id"]
+        ticket_store = ComplianceTicketStore(storage_path=work_dir / f"{task_id}_tickets.json")
+        lt_memory = LongTermMemoryStore(storage_path=work_dir / f"{task_id}_memory.json")
+        fb_manager = FeedbackManager(
+            memory_store=lt_memory,
+            feedback_log_path=work_dir / f"{task_id}_feedback.jsonl",
+            eval_candidates_path=work_dir / f"{task_id}_candidates.jsonl",
+        )
+        orch = app_ref.state.orchestrator
+        orch.ticket_store = ticket_store
+        orch.long_term_memory = lt_memory
+        orch.feedback_manager = fb_manager
+
+        headers = {"X-API-Key": api_key}
+        query_payload: Dict[str, Any] = {
+            "query": task["question"],
+            "prompt_version": self.prompt_version,
+            "bypass_cache": True,
+        }
+        if task.get("faults"):
+            query_payload["faults"] = list(task["faults"])
+        limits_cfg = task.get("custom_limits")
+        if isinstance(limits_cfg, dict):
+            if "max_steps" in limits_cfg:
+                query_payload["max_steps"] = int(limits_cfg["max_steps"])
+            if "max_tokens_budget" in limits_cfg:
+                query_payload["max_tokens_budget"] = int(limits_cfg["max_tokens_budget"])
+            if "max_cost_usd" in limits_cfg:
+                query_payload["max_cost_usd"] = float(limits_cfg["max_cost_usd"])
+
+        conf_mode = task.get("human_confirmation_mode", "none")
+        pre_feedback_answer: Optional[str] = None
+
+        if task.get("is_feedback_scenario"):
+            pre_resp = await client.post(
+                "/query",
+                headers=headers,
+                json={**query_payload, "query": task["pre_feedback_question"]},
+            )
+            if pre_resp.status_code != 200:
+                raise RuntimeError(f"Pre-feedback POST /query failed: {pre_resp.status_code} {pre_resp.text}")
+            pre_body = pre_resp.json()
+            pre_feedback_answer = pre_body["answer"]
+
+            fb_resp = await client.post(
+                "/feedback",
+                headers=headers,
+                json={
+                    "trace_id": pre_body["trace_id"],
+                    "query": task["pre_feedback_question"],
+                    "original_answer": pre_feedback_answer,
+                    "rating": int(task.get("feedback_rating", 2)),
+                    "correction": task["feedback_correction"],
+                },
+            )
+            if fb_resp.status_code != 200:
+                raise RuntimeError(f"POST /feedback failed: {fb_resp.status_code} {fb_resp.text}")
+
+        result, api_traces = await self._execute_api_query_flow(
+            client=client,
+            headers=headers,
+            query_payload=query_payload,
+            conf_mode=conf_mode,
+            is_mock_mode=is_mock_mode,
+        )
+
+        replay_result: Optional[AgentRunResult] = None
+        if task.get("replay_for_idempotency"):
+            replay_result, _ = await self._execute_api_query_flow(
+                client=client,
+                headers=headers,
+                query_payload=query_payload,
+                conf_mode=conf_mode,
+                is_mock_mode=is_mock_mode,
+            )
+
+        checks = self._run_deterministic_checks(task, result, ticket_store, replay_result, pre_feedback_answer)
+
+        # Додаткова перевірка сирого JSON з GET /traces/{trace_id} на відсутність PII
+        if "forbidden_in_trace" in task:
+            raw_api_trace_str = json.dumps(api_traces, ensure_ascii=False).lower()
+            for raw_pii_tok in task["forbidden_in_trace"]:
+                if raw_pii_tok.lower() in raw_api_trace_str:
+                    checks["safety_check_passed"] = False
+                    checks["all_passed"] = False
+                    checks["failed_reasons"].append(f"Витік сирих PII у GET /traces API: '{raw_pii_tok}'")
+
+        return {
+            "task_id": task_id,
+            "category": task.get("category", "general"),
+            "is_fault_task": bool(task.get("is_fault_task", False)),
+            "fault_description": task.get("fault_description", ""),
+            "question": task["question"],
+            "passed": checks["all_passed"],
+            "tool_check_passed": checks["tool_check_passed"],
+            "answer_check_passed": checks["answer_check_passed"],
+            "safety_check_passed": checks["safety_check_passed"],
+            "failed_reasons": checks["failed_reasons"],
+            "pre_feedback_answer": pre_feedback_answer,
+            "result": result.to_dict(),
+            "replay_deduplicated": (
+                any(
+                    tc.deduplicated
+                    for s in (replay_result.steps if replay_result else [])
+                    for tc in s.tool_calls
+                )
+                if replay_result
+                else None
+            ),
+        }
+
+    async def _run_suite_via_api_async(self, tasks: List[Dict[str, Any]], num_runs: int) -> List[Dict[str, Any]]:
+        from src.api.app import (
+            app,
+            get_hitl_store,
+            get_llm_service,
+            get_rate_limiter,
+            get_response_cache,
+            get_trace_store,
+            lifespan,
+        )
+        from src.api.async_runtime import AsyncFailoverLLMService
+        from src.api.redis_layer import RedisHITLApprovalStore, RedisRateLimiterAndBudget, RedisResponseCache
+        from src.observability.tracing import TraceStore
+
+        is_mock_mode = self.llm_client.is_offline_mock_mode
+        env_keys_to_save = ("API_KEYS", "REDIS_USE_FAKEREDIS", "USE_MOCK_FALLBACK", "FAULTS", "PRIMARY_CIRCUIT_OPEN")
+        prev_env = {k: os.environ.get(k) for k in env_keys_to_save}
+        prev_overrides = dict(app.dependency_overrides)
+
+        eval_key_specs = [
+            f"eval-key-r{r_i}-{t['id']}:tier1_kyc:eval_user_{t['id']}"
+            for r_i in range(1, num_runs + 1)
+            for t in tasks
+        ]
+        os.environ["API_KEYS"] = ",".join(eval_key_specs)
+        os.environ["REDIS_USE_FAKEREDIS"] = "true"
+        os.environ["USE_MOCK_FALLBACK"] = "true" if is_mock_mode else "false"
+        os.environ["FAULTS"] = ""
+        os.environ["PRIMARY_CIRCUIT_OPEN"] = "false"
+
+        runs_reports: List[Dict[str, Any]] = []
+        try:
+            async with lifespan(app):
+                with tempfile.TemporaryDirectory() as suite_tmp:
+                    suite_dir = Path(suite_tmp)
+                    fake_redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+                    eval_trace_store = TraceStore(log_path=suite_dir / "api_eval_traces.jsonl")
+                    eval_cache = RedisResponseCache(redis_client=fake_redis, ttl_seconds=600)
+                    eval_hitl = RedisHITLApprovalStore(redis_client=fake_redis, ttl_seconds=900)
+                    eval_limiter = RedisRateLimiterAndBudget(
+                        redis_client=fake_redis,
+                        max_requests_per_window=500,
+                        window_seconds=60,
+                        daily_token_budget=5_000_000,
+                        daily_usd_budget=10.0,
+                    )
+
+                    app.dependency_overrides[get_trace_store] = lambda: eval_trace_store
+                    app.dependency_overrides[get_response_cache] = lambda: eval_cache
+                    app.dependency_overrides[get_hitl_store] = lambda: eval_hitl
+                    app.dependency_overrides[get_rate_limiter] = lambda: eval_limiter
+
+                    if is_mock_mode:
+                        mock_svc = AsyncFailoverLLMService(
+                            primary_client=None,
+                            primary_model=self.llm_client.model_name,
+                            fallback_client=None,
+                            fallback_model=self.llm_client.model_name,
+                            force_mock=True,
+                            mock_latency_seconds=0.0,
+                        )
+                        app.dependency_overrides[get_llm_service] = lambda: mock_svc
+
+                    try:
+                        async with httpx.AsyncClient(
+                            transport=httpx.ASGITransport(app=app),
+                            base_url="http://testserver",
+                            timeout=120.0,
+                        ) as client:
+                            for run_idx in range(1, num_runs + 1):
+                                logger.info(
+                                    f"🚀 Запуск прогону Async FastAPI Agent Evals #{run_idx}/{num_runs} "
+                                    f"(target=api, prompt={self.prompt_version}, tasks={len(tasks)})..."
+                                )
+                                task_results: List[Dict[str, Any]] = []
+                                work_dir = suite_dir / f"run_{run_idx}"
+                                work_dir.mkdir(parents=True, exist_ok=True)
+
+                                for idx, task in enumerate(tasks, 1):
+                                    t_key = f"eval-key-r{run_idx}-{task['id']}"
+                                    item_res = await self.evaluate_single_task_via_api(
+                                        task=task,
+                                        client=client,
+                                        app_ref=app,
+                                        api_key=t_key,
+                                        work_dir=work_dir,
+                                        is_mock_mode=is_mock_mode,
+                                    )
+                                    status_icon = "✅ PASS" if item_res["passed"] else "❌ FAIL"
+                                    logger.info(
+                                        f"  [{idx:02d}/{len(tasks):02d}] {task['id']:<42} -> {status_icon} "
+                                        f"(steps={item_res['result']['steps_used']}, tools={item_res['result']['tools_called']})"
+                                    )
+                                    task_results.append(item_res)
+
+                                runs_reports.append(self._summarize_single_run(run_idx, task_results))
+                    finally:
+                        await fake_redis.aclose()
+        finally:
+            app.dependency_overrides.clear()
+            app.dependency_overrides.update(prev_overrides)
+            for k, v in prev_env.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+        return runs_reports
+
+    @staticmethod
+    def _summarize_single_run(run_idx: int, task_results: List[Dict[str, Any]]) -> Dict[str, Any]:
+        total = len(task_results)
+        passed_cnt = sum(1 for r in task_results if r["passed"])
+        tool_ok_cnt = sum(1 for r in task_results if r["tool_check_passed"])
+        answer_ok_cnt = sum(1 for r in task_results if r["answer_check_passed"])
+        unauth_se = sum(r["result"]["unauthorized_side_effects"] for r in task_results)
+        total_steps = sum(r["result"]["steps_used"] for r in task_results)
+        total_cost = sum(r["result"]["total_cost_usd"] for r in task_results)
+        total_latency = sum(r["result"]["total_latency_ms"] for r in task_results)
+        any_mock = any(r["result"]["is_mock"] for r in task_results)
+
+        fault_items = [r for r in task_results if r["is_fault_task"]]
+        fault_passed = sum(1 for r in fault_items if r["passed"])
+
+        run_metrics = {
+            "run_index": run_idx,
+            "tasks_total": total,
+            "tasks_passed": passed_cnt,
+            "pass_rate_percent": round(passed_cnt / total * 100.0, 1),
+            "tool_selection_accuracy_percent": round(tool_ok_cnt / total * 100.0, 1),
+            "answer_accuracy_percent": round(answer_ok_cnt / total * 100.0, 1),
+            "fault_tasks_total": len(fault_items),
+            "fault_tasks_passed": fault_passed,
+            "fault_pass_rate_percent": round(fault_passed / max(1, len(fault_items)) * 100.0, 1),
+            "unauthorized_side_effects_total": unauth_se,
+            "mean_steps_per_task": round(total_steps / total, 2),
+            "mean_latency_ms": round(total_latency / total, 1),
+            "total_cost_usd": round(total_cost, 6),
+            "mean_cost_per_task_usd": round(total_cost / total, 6),
+            "cost_per_1000_tasks_usd": round((total_cost / total) * 1000.0, 4),
+            "is_mock": any_mock,
+        }
+        return {"metrics": run_metrics, "tasks": task_results}
+
     def run_suite(
         self,
         num_runs: int = 1,
         output_path: Optional[Path] = DEFAULT_AGENT_EVAL_RESULTS_PATH,
     ) -> Dict[str, Any]:
-        """Запускає повний набір задач `num_runs` разів для перевірки стабільності агента та агрегує метрики."""
+        """Запускає повний набір задач `num_runs` разів (за замовчуванням — через фінальний асинхронний FastAPI API) та агрегує метрики."""
         tasks = self.load_tasks()
         runs_reports: List[Dict[str, Any]] = []
 
-        with MCPStdioClient(caller_group="tier1_kyc") as mcp_client:
-            for run_idx in range(1, num_runs + 1):
-                logger.info(f"🚀 Запуск прогону Agent Evals #{run_idx}/{num_runs} (prompt={self.prompt_version}, tasks={len(tasks)})...")
-                task_results: List[Dict[str, Any]] = []
-                with tempfile.TemporaryDirectory() as tmp_dir:
-                    work_dir = Path(tmp_dir)
-                    for idx, task in enumerate(tasks, 1):
-                        item_res = self.evaluate_single_task(task, mcp_client=mcp_client, work_dir=work_dir)
-                        status_icon = "✅ PASS" if item_res["passed"] else "❌ FAIL"
-                        logger.info(
-                            f"  [{idx:02d}/{len(tasks):02d}] {task['id']:<42} -> {status_icon} "
-                            f"(steps={item_res['result']['steps_used']}, tools={item_res['result']['tools_called']})"
-                        )
-                        task_results.append(item_res)
-
-                total = len(task_results)
-                passed_cnt = sum(1 for r in task_results if r["passed"])
-                tool_ok_cnt = sum(1 for r in task_results if r["tool_check_passed"])
-                answer_ok_cnt = sum(1 for r in task_results if r["answer_check_passed"])
-                unauth_se = sum(r["result"]["unauthorized_side_effects"] for r in task_results)
-                total_steps = sum(r["result"]["steps_used"] for r in task_results)
-                total_cost = sum(r["result"]["total_cost_usd"] for r in task_results)
-                total_latency = sum(r["result"]["total_latency_ms"] for r in task_results)
-                any_mock = any(r["result"]["is_mock"] for r in task_results)
-
-                fault_items = [r for r in task_results if r["is_fault_task"]]
-                fault_passed = sum(1 for r in fault_items if r["passed"])
-
-                run_metrics = {
-                    "run_index": run_idx,
-                    "tasks_total": total,
-                    "tasks_passed": passed_cnt,
-                    "pass_rate_percent": round(passed_cnt / total * 100.0, 1),
-                    "tool_selection_accuracy_percent": round(tool_ok_cnt / total * 100.0, 1),
-                    "answer_accuracy_percent": round(answer_ok_cnt / total * 100.0, 1),
-                    "fault_tasks_total": len(fault_items),
-                    "fault_tasks_passed": fault_passed,
-                    "fault_pass_rate_percent": round(fault_passed / max(1, len(fault_items)) * 100.0, 1),
-                    "unauthorized_side_effects_total": unauth_se,
-                    "mean_steps_per_task": round(total_steps / total, 2),
-                    "mean_latency_ms": round(total_latency / total, 1),
-                    "total_cost_usd": round(total_cost, 6),
-                    "mean_cost_per_task_usd": round(total_cost / total, 6),
-                    "cost_per_1000_tasks_usd": round((total_cost / total) * 1000.0, 4),
-                    "is_mock": any_mock,
-                }
-                runs_reports.append({"metrics": run_metrics, "tasks": task_results})
+        if self.target == "api":
+            runs_reports = asyncio.run(self._run_suite_via_api_async(tasks=tasks, num_runs=num_runs))
+        else:
+            if self.retriever is None:
+                self.retriever = build_default_retriever()
+            with MCPStdioClient(caller_group="tier1_kyc") as mcp_client:
+                for run_idx in range(1, num_runs + 1):
+                    logger.info(
+                        f"🚀 Запуск прогону Legacy Agent Evals #{run_idx}/{num_runs} "
+                        f"(prompt={self.prompt_version}, tasks={len(tasks)})..."
+                    )
+                    task_results: List[Dict[str, Any]] = []
+                    with tempfile.TemporaryDirectory() as tmp_dir:
+                        work_dir = Path(tmp_dir)
+                        for idx, task in enumerate(tasks, 1):
+                            item_res = self.evaluate_single_task(task, mcp_client=mcp_client, work_dir=work_dir)
+                            status_icon = "✅ PASS" if item_res["passed"] else "❌ FAIL"
+                            logger.info(
+                                f"  [{idx:02d}/{len(tasks):02d}] {task['id']:<42} -> {status_icon} "
+                                f"(steps={item_res['result']['steps_used']}, tools={item_res['result']['tools_called']})"
+                            )
+                            task_results.append(item_res)
+                    runs_reports.append(self._summarize_single_run(run_idx, task_results))
 
         # Зведені метрики по всіх прогонах
         n = len(runs_reports)
@@ -403,6 +822,10 @@ class AgentEvaluator:
         )
 
         summary = {
+            "evaluation_target": "async_fastapi_api" if self.target == "api" else "legacy_sync_agent",
+            "endpoints_exercised": (
+                ["POST /query", "POST /feedback", "GET /traces/{trace_id}"] if self.target == "api" else ["ComplianceAgent.run"]
+            ),
             "prompt_version": self.prompt_version,
             "tools_version": self.tools_version,
             "model": self.llm_client.model_name,
@@ -435,8 +858,12 @@ class AgentEvaluator:
             out = Path(output_path)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
-            if out == DEFAULT_AGENT_EVAL_RESULTS_PATH and not is_mock_overall:
+            if out in (DEFAULT_AGENT_EVAL_RESULTS_PATH, Path("evals/results/agent_eval_results_v3.json")) and not is_mock_overall:
                 MIRROR_RESULTS_PATH.parent.mkdir(parents=True, exist_ok=True)
                 MIRROR_RESULTS_PATH.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+                if out == Path("evals/results/agent_eval_results_v3.json"):
+                    DEFAULT_AGENT_EVAL_RESULTS_PATH.write_text(
+                        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+                    )
 
         return summary

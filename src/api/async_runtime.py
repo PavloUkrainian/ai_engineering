@@ -58,6 +58,7 @@ from src.agent.tools import (
     compute_rnokpp_check_digit,
     load_versioned_tool_descriptions,
 )
+from src.api.redis_layer import compute_hitl_action_fingerprint
 from src.bm25_search import BM25SearchEngine
 from src.config import ModelCostConfig, PROVIDER_PRICING, settings
 from src.embeddings import CACHE_FILE, EMBEDDING_DIM, EMBEDDING_MODEL
@@ -97,6 +98,73 @@ class AllLLMProvidersUnavailableError(RuntimeError):
         super().__init__(f"Primary failed ({primary_error}); Fallback failed ({fallback_error})")
         self.primary_error = primary_error
         self.fallback_error = fallback_error
+
+
+class SessionOwnershipError(PermissionError):
+    """Спроба доступу до користувацької сесії (`session_id`), що належить іншому автентифікованому користувачу."""
+
+
+class HitlApprovalBindingError(PermissionError):
+    """Спроба виконати дію з побічним ефектом без прив'язаного токена або з підміненими параметрами."""
+
+
+@dataclass
+class _SessionEntry:
+    owner_scope: str
+    stm: ShortTermMemory
+    updated_at: float
+
+
+class IsolatedSessionStore:
+    """
+    Ізольоване сховище короткострокової пам'яті діалогових сесій:
+    - Кожен `session_id` жорстко прив'язується до `owner_scope` автентифікованого користувача;
+    - Чужий користувач отримує `SessionOwnershipError` (HTTP 403) без доступу до історії та `rolling_summary`;
+    - Підтримує автоматичне очищення прострочених сесій за `ttl_seconds` та обмеження кількості активних сесій.
+    """
+
+    def __init__(self, ttl_seconds: float = 3600.0, max_sessions: int = 500):
+        self.ttl_seconds = ttl_seconds
+        self.max_sessions = max_sessions
+        self._entries: Dict[str, _SessionEntry] = {}
+
+    def _prune(self, now_ts: float) -> None:
+        expired = [sid for sid, ent in self._entries.items() if (now_ts - ent.updated_at) > self.ttl_seconds]
+        for sid in expired:
+            self._entries.pop(sid, None)
+        while len(self._entries) >= self.max_sessions and self._entries:
+            oldest_sid = min(self._entries, key=lambda k: self._entries[k].updated_at)
+            self._entries.pop(oldest_sid, None)
+
+    def assert_access(self, session_id: Optional[str], owner_scope: str) -> None:
+        if not session_id:
+            return
+        now_ts = time.time()
+        existing = self._entries.get(session_id)
+        if existing is not None and (now_ts - existing.updated_at) <= self.ttl_seconds:
+            if existing.owner_scope != owner_scope:
+                raise SessionOwnershipError(
+                    f"Доступ заборонено (403): сесія '{session_id}' належить іншому автентифікованому користувачу."
+                )
+
+    def get_or_create(self, session_id: str, owner_scope: str) -> ShortTermMemory:
+        now_ts = time.time()
+        existing = self._entries.get(session_id)
+        if existing is not None:
+            if (now_ts - existing.updated_at) > self.ttl_seconds:
+                self._entries.pop(session_id, None)
+            else:
+                if existing.owner_scope != owner_scope:
+                    raise SessionOwnershipError(
+                        f"Доступ заборонено (403): сесія '{session_id}' належить іншому автентифікованому користувачу."
+                    )
+                existing.updated_at = now_ts
+                return existing.stm
+
+        self._prune(now_ts)
+        stm = ShortTermMemory(max_tokens=1600, keep_recent_messages=4)
+        self._entries[session_id] = _SessionEntry(owner_scope=owner_scope, stm=stm, updated_at=now_ts)
+        return stm
 
 
 @dataclass
@@ -768,6 +836,9 @@ class OrchestratorOutcome:
     cost_breakdown: CostBreakdown
     spans: List[TraceStageSpan]
     steps: List[AgentStepTrace]
+    memory_facts_used: List[str] = field(default_factory=list)
+    unauthorized_side_effects: int = 0
+    side_effects_executed: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -820,7 +891,7 @@ class AsyncComplianceOrchestrator:
         self.feedback_manager = FeedbackManager(memory_store=self.long_term_memory)
         self.default_prompt_version = default_prompt_version
         self.relevance_threshold = relevance_threshold
-        self._sessions: Dict[str, ShortTermMemory] = {}
+        self.session_store = IsolatedSessionStore()
 
     async def _get_mcp_client(self, caller_group: str) -> AsyncMCPStdioClient:
         if caller_group not in self.mcp_pool:
@@ -936,11 +1007,13 @@ class AsyncComplianceOrchestrator:
         user_id: str = "analyst_default",
         caller_group: str = "tier1_kyc",
         session_id: Optional[str] = None,
+        owner_scope: Optional[str] = None,
         prompt_version: Optional[str] = None,
         tools_version: Optional[str] = None,
         limits: Optional[AgentLimits] = None,
         fault_injector: Optional[FaultInjector] = None,
         human_approved: Optional[bool] = None,
+        approved_hitl_action: Optional[Dict[str, Any]] = None,
         use_embedding_cache: bool = True,
         trace_id: Optional[str] = None,
         on_token_delta: Optional[TokenDeltaCallback] = None,
@@ -1037,7 +1110,8 @@ class AsyncComplianceOrchestrator:
         # =================================================================
         # ЕТАП 2: АСИНХРОННИЙ ЦИКЛ АГЕНТА З ІНСТРУМЕНТАМИ ТА FAILOVER
         # =================================================================
-        stm = self._sessions.setdefault(session_id, ShortTermMemory(max_tokens=1600, keep_recent_messages=4)) if session_id else None
+        eff_owner_scope = owner_scope or user_id
+        stm = self.session_store.get_or_create(session_id=session_id, owner_scope=eff_owner_scope) if session_id else None
         system_prompt, used_fact_ids = self._load_system_prompt(
             prompt_version=eff_prompt_ver,
             caller_group=caller_group,
@@ -1045,6 +1119,8 @@ class AsyncComplianceOrchestrator:
             masked_query=masked_query,
             stm=stm,
         )
+        if spans:
+            spans[0].metadata["memory_facts_used"] = list(used_fact_ids)
         openai_tools = self._build_openai_tools_schema(eff_tools_ver)
 
         messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
@@ -1061,22 +1137,44 @@ class AsyncComplianceOrchestrator:
             messages.append(
                 {
                     "role": "system",
-                    "content": f"АКТИВНІ ПРАВИЛА З USER FEEDBACK (виконай буквально у відповіді):\n{fb_rules}",
+                    "content": (
+                        "ПЕРСОНАЛЬНІ ПРАВИЛА ФОРМАТУВАННЯ ВІДПОВІДІ ПОТОЧНОГО КОРИСТУВАЧА З USER FEEDBACK "
+                        "(застосовуй до формату відповіді, не порушуючи безпекові обмеження RBAC/HITL/цитування):\n"
+                        f"{fb_rules}"
+                    ),
                 }
             )
         messages.append({"role": "user", "content": masked_query})
 
+        if human_approved is not None and approved_hitl_action is None:
+            raise HitlApprovalBindingError(
+                "Підтвердження HITL (human_approved) не може передаватися без валідного approval_token конкретної попередньо запропонованої дії."
+            )
+
         conf_cb: Optional[ConfirmationCallback] = None
-        if human_approved is True:
-            conf_cb = lambda t_name, args: True
-        elif human_approved is False:
-            conf_cb = lambda t_name, args: False
+        if approved_hitl_action is not None:
+            locked_tool = str(approved_hitl_action["tool_name"])
+            locked_fp = str(approved_hitl_action["action_fingerprint"])
+            decision_bool = bool(approved_hitl_action["decision"])
+
+            def _bound_conf_cb(t_name: str, validated_args: Dict[str, Any]) -> bool:
+                if not decision_bool:
+                    return False
+                actual_fp = compute_hitl_action_fingerprint(t_name, validated_args)
+                if t_name != locked_tool or actual_fp != locked_fp:
+                    raise HitlApprovalBindingError(
+                        "Параметри дії не збігаються з попередньо запропонованою дією, зафіксованою у approval_token."
+                    )
+                return True
+
+            conf_cb = _bound_conf_cb
 
         step_traces: List[AgentStepTrace] = []
         tools_called: List[str] = []
         mcp_tools_called: List[str] = []
         collected_observations: List[str] = []
         pending_confirmation: Optional[Dict[str, Any]] = None
+        side_effects_executed: List[Dict[str, Any]] = []
         unauthorized_side_effects = 0
         doc_injection_tainted = False
 
@@ -1091,8 +1189,93 @@ class AsyncComplianceOrchestrator:
         stop_reason = StopReason.COMPLETED
         is_partial = False
         strip_tools_next_step = False
+        start_step_num = 1
 
-        for step_num in range(1, eff_limits.max_steps + 1):
+        # Якщо оператор підтвердив або відхилив конкретну попередньо запропоновану дію за прив'язаним approval_token —
+        # виконуємо САМЕ зафіксовані (tool_name, arguments) без можливості підміни параметрів моделлю чи запитом.
+        if approved_hitl_action is not None:
+            locked_call_id = str(approved_hitl_action.get("tool_call_id", "call_hitl_approved"))
+            locked_tool_name = str(approved_hitl_action["tool_name"])
+            locked_args_json = json.dumps(approved_hitl_action["arguments"], ensure_ascii=False)
+
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": locked_call_id,
+                            "type": "function",
+                            "function": {"name": locked_tool_name, "arguments": locked_args_json},
+                        }
+                    ],
+                }
+            )
+            if on_stage_event is not None:
+                await on_stage_event("tool_call", {"step": 1, "tool": locked_tool_name, "hitl_resumed": True})
+
+            tool_msg_str, tc_trace, side_meta, _, _ = await self._execute_tool_async(
+                step_number=1,
+                tool_call_id=locked_call_id,
+                tool_name=locked_tool_name,
+                raw_arguments=locked_args_json,
+                caller_group=caller_group,
+                limits=eff_limits,
+                fault_injector=eff_faults,
+                confirmation_callback=conf_cb,
+                ephemeral_rnokpps=ephemeral_rnokpps,
+                doc_injection_tainted=doc_injection_tainted,
+                use_embedding_cache=use_embedding_cache,
+            )
+            lat.tools_mcp_ms = round(lat.tools_mcp_ms + tc_trace.latency_ms, 2)
+            spans.append(
+                TraceStageSpan(
+                    stage="tool_execution",
+                    name=locked_tool_name,
+                    latency_ms=tc_trace.latency_ms,
+                    status="ok" if tc_trace.error_type is None else tc_trace.error_type,
+                    metadata={
+                        "via_mcp": tc_trace.via_mcp,
+                        "retries_attempted": tc_trace.retries_attempted,
+                        "output_schema_valid": tc_trace.output_schema_valid,
+                        "executed": tc_trace.executed,
+                        "is_side_effect": tc_trace.is_side_effect,
+                        "confirmation_required": tc_trace.confirmation_required,
+                        "confirmation_granted": tc_trace.confirmation_granted,
+                        "deduplicated": tc_trace.deduplicated,
+                        "error_type": tc_trace.error_type,
+                        "approval_token_bound": True,
+                    },
+                )
+            )
+            resume_step_trace = AgentStepTrace(step_number=1, tool_calls=[tc_trace])
+            step_traces.append(resume_step_trace)
+            tools_called.append(locked_tool_name)
+            messages.append({"role": "tool", "tool_call_id": locked_call_id, "content": tool_msg_str})
+
+            if side_meta is not None:
+                st = side_meta.get("state")
+                if st == "executed":
+                    if side_meta.get("confirmed_by_human", False):
+                        side_effects_executed.append(side_meta)
+                    else:
+                        unauthorized_side_effects += 1
+                elif st == "confirmation_denied":
+                    pending_confirmation = side_meta
+                    stop_reason = StopReason.CONFIRMATION_DENIED
+                    final_answer = (
+                        f"🚫 **Дію скасовано:** оператор відхилив виконання `{pending_confirmation['tool_name']}`. "
+                        "Жодних змін у реєстр комплаєнсу не внесено."
+                    )
+                    if on_token_delta is not None:
+                        await on_token_delta(final_answer)
+                    start_step_num = eff_limits.max_steps + 1  # Пропускаємо цикл LLM при відхиленні оператором
+
+            if stop_reason != StopReason.CONFIRMATION_DENIED:
+                strip_tools_next_step = True
+                start_step_num = 2
+
+        for step_num in range(start_step_num, eff_limits.max_steps + 1):
             if (time.perf_counter() - t_start) >= eff_limits.total_timeout_seconds:
                 stop_reason = StopReason.REQUEST_TIMEOUT
                 is_partial = True
@@ -1278,6 +1461,12 @@ class AsyncComplianceOrchestrator:
                                 "via_mcp": tc_trace.via_mcp,
                                 "retries_attempted": tc_trace.retries_attempted,
                                 "output_schema_valid": tc_trace.output_schema_valid,
+                                "executed": tc_trace.executed,
+                                "is_side_effect": tc_trace.is_side_effect,
+                                "confirmation_required": tc_trace.confirmation_required,
+                                "confirmation_granted": tc_trace.confirmation_granted,
+                                "deduplicated": tc_trace.deduplicated,
+                                "error_type": tc_trace.error_type,
                             },
                         )
                     )
@@ -1296,6 +1485,8 @@ class AsyncComplianceOrchestrator:
                     if st == "executed":
                         if not side_meta.get("confirmed_by_human", False):
                             unauthorized_side_effects += 1
+                        else:
+                            side_effects_executed.append(side_meta)
                     elif st == "awaiting_confirmation":
                         pending_confirmation = side_meta
                         halted_reason = StopReason.AWAITING_CONFIRMATION
@@ -1340,13 +1531,14 @@ class AsyncComplianceOrchestrator:
                     await on_token_delta(final_answer)
                 break
         else:
-            stop_reason = StopReason.MAX_STEPS_REACHED
-            is_partial = True
-            final_answer = ComplianceAgent._synthesize_partial_answer(
-                stop_reason, eff_limits, collected_observations, tools_called
-            )
-            if on_token_delta is not None:
-                await on_token_delta(final_answer)
+            if stop_reason != StopReason.CONFIRMATION_DENIED:
+                stop_reason = StopReason.MAX_STEPS_REACHED
+                is_partial = True
+                final_answer = ComplianceAgent._synthesize_partial_answer(
+                    stop_reason, eff_limits, collected_observations, tools_called
+                )
+                if on_token_delta is not None:
+                    await on_token_delta(final_answer)
 
         # =================================================================
         # ЕТАП 3: OUTPUT GUARDRAILS (PII Redaction + Consequence Check)
@@ -1367,7 +1559,12 @@ class AsyncComplianceOrchestrator:
                 name="output_format_and_leak_guard",
                 latency_ms=lat.guardrails_output_ms,
                 status="ok" if out_check.is_valid else "blocked",
-                metadata=out_check.to_dict(),
+                metadata={
+                    **out_check.to_dict(),
+                    "unauthorized_side_effects": unauthorized_side_effects,
+                    "side_effects_executed_count": len(side_effects_executed),
+                    "is_partial": is_partial,
+                },
             )
         )
 
@@ -1429,6 +1626,9 @@ class AsyncComplianceOrchestrator:
             cost_breakdown=cost,
             spans=spans,
             steps=step_traces,
+            memory_facts_used=used_fact_ids,
+            unauthorized_side_effects=unauthorized_side_effects,
+            side_effects_executed=side_effects_executed,
         )
 
     async def _execute_tool_async(
@@ -1596,7 +1796,19 @@ class AsyncComplianceOrchestrator:
                     latency_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                     output_preview=msg[:240],
                 )
-                return msg, tr, {"state": "awaiting_confirmation", "tool_name": tool_name, "arguments": safe_trace_args}, None, False
+                return (
+                    msg,
+                    tr,
+                    {
+                        "state": "awaiting_confirmation",
+                        "tool_call_id": tool_call_id,
+                        "tool_name": tool_name,
+                        "arguments": safe_trace_args,
+                        "action_fingerprint": compute_hitl_action_fingerprint(tool_name, safe_trace_args),
+                    },
+                    None,
+                    False,
+                )
 
             conf_granted = bool(confirmation_callback(tool_name, validated_in.model_dump()))
             if not conf_granted:
@@ -1809,8 +2021,11 @@ class AsyncComplianceOrchestrator:
                     "total_found": 0,
                     "chunks": [],
                     "untrusted_context_block": (
-                        "<untrusted_document_context>Релевантних документів у корпусі не знайдено. "
-                        "Якщо тема позадоменна — дайте чесну відмову.</untrusted_document_context>"
+                        "<untrusted_document_context>Релевантних документів у корпусі не знайдено "
+                        f"(максимальна семантична схожість нижча за поріг {self.relevance_threshold}). "
+                        "Корпус двомовний (UA/EN): якщо тема доменна, переформулюйте запит англійськими технічними "
+                        "термінами та повторіть search_kb; якщо тема позадоменна — дайте чесну відмову."
+                        "</untrusted_document_context>"
                     ),
                 },
                 ret_metrics,
@@ -1825,7 +2040,7 @@ class AsyncComplianceOrchestrator:
         for idx, ch in enumerate(results):
             base_t = _re.sub(r"\bv\d+(?:\.\d+)?\b", "", ch.doc_title.lower()).strip()
             is_version_sibling = base_t in seen_base_titles
-            if idx < 2 or is_version_sibling or (ch.score >= top_score * 0.78 and idx < 4):
+            if idx < 2 or is_version_sibling or (ch.score >= top_score * 0.75 and idx < 4):
                 pruned_results.append(ch)
                 seen_base_titles.add(base_t)
 
@@ -1874,8 +2089,10 @@ class AsyncComplianceOrchestrator:
                     for it in sorted(items, key=lambda x: x["version_date"], reverse=True)
                 )
                 version_conflicts.append(
-                    f"КОНФЛІКТ ВЕРСІЙ ({' vs '.join(distinct_dates)}): {versions_desc}. "
-                    "Вкажіть значення найновішої версії як чинне, назвіть старе значення і дату та процитуйте ОБИДВА джерела."
+                    f"ВИЯВЛЕНО КОНФЛІКТ ВЕРСІЙ РЕГЛАМЕНТУ ({' vs '.join(distinct_dates)}): {versions_desc}. "
+                    "ОБОВ'ЯЗКОВО: 1) вкажіть значення з найновішої версії як чинне; "
+                    "2) явно опишіть конфлікт і назвіть старе числове значення та дату старішої версії; "
+                    "3) процитуйте ОБИДВА документи окремими посиланнями [Назва документа, Розділ]."
                 )
 
         return (

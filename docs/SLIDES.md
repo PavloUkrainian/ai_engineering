@@ -87,7 +87,7 @@ flowchart LR
 * **Як розірвано «Lethal Trifecta» у коді (а не в системному промпті):**
   1. **Чутливі дані:** українські PII (`+380`, РНОКПП з Modulo-11, паспорти, ID-картки, IBAN) замінюються масками `[UA_*_REDACTED]` **до виклику LLM** і **до запису в логи, trace та кеш**.
   2. **Недовірений контент:** чанки RAG очищуються `scan_and_sanitize_document()`, загортаються в `<untrusted_document_context>` і ставлять кодовий **Taint-блок** на мутації при виявленні ін'єкції в документі.
-  3. **Ізоляція стану та виходу:** SQLite у MCP відкрито як `file:...?mode=ro` з перевіркою `caller_group` (`403 ACCESS_DENIED`); `create_compliance_ticket` вимагає `human_approved=True` у Python `ToolExecutor`; у SSE-стрімі кожне речення проходить `OutputGuard` до відправки клієнту.
+  3. **Ізоляція стану, ролей та HITL:** серверна прив'язка `caller_group`, сесій та довгострокової пам'яті до `X-API-Key` (`403` на чужі ресурси); SQLite у MCP як `file:...?mode=ro`; `create_compliance_ticket` вимагає одноразовий `approval_token` у Redis із SHA-256 прив'язкою до точних параметрів запропонованої дії; у SSE-стрімі кожне речення проходить `OutputGuard` до відправки.
 * **Дієвий алерт `PrimaryLLMProviderDegraded` (`CRITICAL`):**
   * **Умова:** $\ge 25\%$ збоїв основної LLM (`5xx / timeout / 429`) у 5-хв вікні (`min_samples=3`) або 3 збої поспіль (`cooldown = 300 с`).
   * **Доставка та Runbook:** HTTP POST Webhook (`PagerDuty / Slack`) + `logs/alerts.jsonl` + `GET /alerts` → звірити `5xx` vs `429` у `/metrics`, при тривалому падінні провайдера увімкнути `PRIMARY_CIRCUIT_OPEN=true` для миттєвого переходу на `FALLBACK_MODEL`.
@@ -102,9 +102,9 @@ flowchart LR
 | **Блок 2 — Hybrid Retrieval (`Recall@1` / `Recall@3` / `MRR`)** | **95.7% / 100.0% / 0.978** (`1.08 ms`, 23 питання, 323 чанки) | Recall@3 $\ge 95\%$ ✅ |
 | **Блок 2 — Сліпий Holdout судді (`judge_v1 → judge_v2`, 14 небачених відп.)** | Holdout Agreement **35.7% → 85.7%** · MAE **0.186 → 0.050** *(Dev `n=18`: `88.9%`)* | Калібровано ✅ |
 | **Блок 2 — Normative RAG Evals (28 питань + пастки)** | **Overall 98.4% · Citation 100% · Refusal 100% · Faithfulness 100%** | $\ge 90\% / 88\% / 95\%$ ✅ |
-| **Блоки 3–4 — Agent & Guardrails (`v3`, 46 бойових запусків)** | **100.0% Pass Rate (46/46) · Tool Acc 100% · 0 unauth actions** | $\ge 92\% / \ge 95\% / == 0$ ✅ |
+| **Блоки 3–4 — Async FastAPI Agent & Guardrails (`v3`, 46 запусків API)** | **100.0% Pass Rate (46/46) · Tool Acc 100% · 0 unauth actions** | $\ge 92\% / \ge 95\% / == 0$ ✅ |
 | **Вартість 1 000 запитів: ДО (`v2`) → ПІСЛЯ (`v3`)** | **\$1.4295 → \$0.7725 (−46.0%)** *(з Redis-кешем ~**\$0.50**)* | Зниження $\ge 30\%$ ✅ |
-| **Латентність: `TTFT p50` / `E2E p50` / Офлайн CI тести** | **732.2 ms / 4013.9 ms / 74 із 74 автотестів зелені** | 100% PASS ✅ |
+| **Латентність: `TTFT p50` / `E2E p50` / Офлайн CI тести** | **732.2 ms / 4013.9 ms / 79 із 79 автотестів зелені** | 100% PASS ✅ |
 
 ---
 

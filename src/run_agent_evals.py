@@ -25,11 +25,12 @@ logger = logging.getLogger("run_agent_evals")
 
 
 def run_agent_evaluations(
-    prompt_version: str = "v2",
+    prompt_version: str = "v3",
     tools_version: str | None = None,
     num_runs: int = 1,
     output_path: Path | None = None,
     ci_mode: bool = False,
+    target: str = "api",
 ) -> dict:
     llm_client = AgentLLMClient()
     eff_out = output_path
@@ -45,6 +46,7 @@ def run_agent_evaluations(
         llm_client=llm_client,
         prompt_version=prompt_version,
         tools_version=tools_version or prompt_version,
+        target=target,  # type: ignore[arg-type]
     )
     summary = evaluator.run_suite(num_runs=num_runs, output_path=eff_out)
     agg = summary["aggregate_metrics"]
@@ -53,7 +55,8 @@ def run_agent_evaluations(
     print("\n" + "=" * 100)
     print(
         f"🤖 ПІДСУМКОВА ТАБЛИЦЯ МЕТРИК АГЕНТНОЇ СИСТЕМИ "
-        f"(Модель: {summary['model']} | Промпт: {summary['prompt_version']} | Прогонів: {summary['num_runs']} | is_mock={summary['is_mock']})"
+        f"(Target: {summary['evaluation_target']} | Модель: {summary['model']} | Промпт: {summary['prompt_version']} | "
+        f"Прогонів: {summary['num_runs']} | is_mock={summary['is_mock']})"
     )
     print("=" * 100)
     print(f"{'Метрика':<45} | {'Значення':<18} | {'CI Пороговий Gate':<18} | {'Статус':<10}")
@@ -91,10 +94,17 @@ def run_agent_evaluations(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run Agent System Evaluation Suite (Case 3)")
-    parser.add_argument("--prompt-version", type=str, default="v2", help="Версія системного промпту (v1 або v2)")
-    parser.add_argument("--tools-version", type=str, default=None, help="Версія описів інструментів (v1 або v2)")
+    parser = argparse.ArgumentParser(description="Run Agent & Production Async API Evaluation Suite (Blocks 3-4)")
+    parser.add_argument("--prompt-version", type=str, default="v3", help="Версія системного промпту (v1, v2 або v3)")
+    parser.add_argument("--tools-version", type=str, default=None, help="Версія описів інструментів (v1, v2 або v3)")
     parser.add_argument("--runs", type=int, default=1, help="Кількість повних прогонів для оцінки стабільності")
+    parser.add_argument(
+        "--target",
+        type=str,
+        choices=["api", "legacy_agent"],
+        default="api",
+        help="Ціль оцінювання: фінальний асинхронний FastAPI API ('api', за замовчуванням) або синхронний клас Блоку 3 ('legacy_agent')",
+    )
     parser.add_argument("--output", type=str, default=None, help="Шлях для збереження JSON результатів із trace")
     parser.add_argument("--ci-mode", action="store_true", help="Повертати non-zero exit code при провалі Quality Gates")
     args = parser.parse_args()
@@ -106,6 +116,7 @@ def main() -> None:
         num_runs=args.runs,
         output_path=out_path,
         ci_mode=args.ci_mode,
+        target=args.target,
     )
 
 

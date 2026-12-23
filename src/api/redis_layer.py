@@ -9,7 +9,11 @@
 2. `RedisRateLimiterAndBudget`:
    - Ліміт запитів на API-ключ за вікно часу: `INCR` та `EXPIRE` виконуються **в одній атомарній транзакції Redis (`MULTI`/`EXEC`)**.
    - При перевищенні повертає рішення для `HTTP 429` із точним `Retry-After` у секундах.
-   - Добовий бюджет на API-ключ одночасно у **токенах** (`DAILY_TOKEN_BUDGET_PER_KEY`) та у **грошах USD** (`DAILY_USD_BUDGET_PER_KEY`).
+   - Добовий бюджет на API-ключ одночасно у **токенах** (`DAILY_TOKEN_BUDGET_PER_KEY`) та у **грошах USD** (`DAILY_USD_BUDGET_PER_KEY`),
+     спільний для синхронних HTTP-запитів (`/query`, `/query/stream`, `/extract`) та фонових задач (`/jobs`).
+3. `RedisHITLApprovalStore`:
+   - Одноразові токени підтвердження дії людиною (`approval_token` з TTL), криптографічно прив'язані до власника ключа,
+     користувача, імені інструмента та канонічного SHA-256 відбитка запропонованих параметрів дії.
 """
 
 from dataclasses import dataclass
@@ -20,6 +24,7 @@ from pathlib import Path
 import re
 import time
 from typing import Any, Dict, Optional, Tuple
+import uuid
 
 from src.guardrails.pii import PIIGuard
 
@@ -176,24 +181,22 @@ class RedisRateLimiterAndBudget:
         tomorrow = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
         return max(1, int((tomorrow - now).total_seconds()))
 
-    async def check_and_consume_request_slot(
+    async def check_daily_budget_by_hash(
         self,
-        api_key: str,
+        key_hash: str,
         now_epoch: Optional[float] = None,
     ) -> RateAndBudgetDecision:
         """
-        Перевіряє добовий бюджет (токени + USD) та атомарно інкрементує лічильник запитів вікна
-        (`INCR` + `EXPIRE` в одній транзакції Redis).
+        Перевіряє лише добовий бюджет (токени + USD) за `key_hash` без списання слота rate-limit.
+        Використовується як при вхідному HTTP-запиті, так і перед кожним елементом фонової задачі `/jobs`.
         """
         now_ts = now_epoch if now_epoch is not None else time.time()
         now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
         day_str = now_dt.strftime("%Y-%m-%d")
-        key_hash = hash_api_key(api_key)
 
         tok_key = f"kyc_budget:tokens:{key_hash}:{day_str}"
         usd_key = f"kyc_budget:micro_usd:{key_hash}:{day_str}"
 
-        # 1. Читаємо використаний за добу бюджет
         raw_tok, raw_micro_usd = await self.redis.mget(tok_key, usd_key)
         used_tokens = int(raw_tok) if raw_tok is not None else 0
         used_usd = (int(raw_micro_usd) / 1_000_000.0) if raw_micro_usd is not None else 0.0
@@ -229,6 +232,35 @@ class RedisRateLimiterAndBudget:
                 budget_utilization_percent=util_pct,
             )
 
+        return RateAndBudgetDecision(
+            allowed=True,
+            reason="ok",
+            retry_after_seconds=0,
+            max_requests_per_window=self.max_requests_per_window,
+            daily_tokens_used=used_tokens,
+            daily_tokens_limit=self.daily_token_budget,
+            daily_usd_used=round(used_usd, 6),
+            daily_usd_limit=self.daily_usd_budget,
+            budget_utilization_percent=util_pct,
+        )
+
+    async def check_and_consume_request_slot(
+        self,
+        api_key: str,
+        now_epoch: Optional[float] = None,
+    ) -> RateAndBudgetDecision:
+        """
+        Перевіряє добовий бюджет (токени + USD) та атомарно інкрементує лічильник запитів вікна
+        (`INCR` + `EXPIRE` в одній транзакції Redis).
+        """
+        now_ts = now_epoch if now_epoch is not None else time.time()
+        key_hash = hash_api_key(api_key)
+
+        # 1. Перевіряємо використаний за добу бюджет
+        budget_decision = await self.check_daily_budget_by_hash(key_hash=key_hash, now_epoch=now_ts)
+        if not budget_decision.allowed:
+            return budget_decision
+
         # 2. Атомарний Rate Limit: INCR і EXPIRE в ОДНІЙ транзакції Redis (MULTI / EXEC)
         window_bucket = int(now_ts // self.window_seconds)
         rl_key = f"kyc_rl:{key_hash}:{window_bucket}"
@@ -247,11 +279,11 @@ class RedisRateLimiterAndBudget:
                 retry_after_seconds=remaining_in_window,
                 requests_in_window=req_count,
                 max_requests_per_window=self.max_requests_per_window,
-                daily_tokens_used=used_tokens,
+                daily_tokens_used=budget_decision.daily_tokens_used,
                 daily_tokens_limit=self.daily_token_budget,
-                daily_usd_used=round(used_usd, 6),
+                daily_usd_used=budget_decision.daily_usd_used,
                 daily_usd_limit=self.daily_usd_budget,
-                budget_utilization_percent=util_pct,
+                budget_utilization_percent=budget_decision.budget_utilization_percent,
             )
 
         return RateAndBudgetDecision(
@@ -260,28 +292,27 @@ class RedisRateLimiterAndBudget:
             retry_after_seconds=0,
             requests_in_window=req_count,
             max_requests_per_window=self.max_requests_per_window,
-            daily_tokens_used=used_tokens,
+            daily_tokens_used=budget_decision.daily_tokens_used,
             daily_tokens_limit=self.daily_token_budget,
-            daily_usd_used=round(used_usd, 6),
+            daily_usd_used=budget_decision.daily_usd_used,
             daily_usd_limit=self.daily_usd_budget,
-            budget_utilization_percent=util_pct,
+            budget_utilization_percent=budget_decision.budget_utilization_percent,
         )
 
-    async def record_token_and_cost_usage(
+    async def record_token_and_cost_usage_by_hash(
         self,
-        api_key: str,
+        key_hash: str,
         tokens_used: int,
         cost_usd: float,
         now_epoch: Optional[float] = None,
     ) -> Tuple[int, float, float]:
         """
-        Атомарно списує фактичні токени та вартість у мікродоларах із добового бюджету ключа в Redis.
+        Атомарно списує фактичні токени та вартість у мікродоларах із добового бюджету `key_hash` у Redis.
         Повертає `(new_tokens_used, new_usd_used, utilization_percent)`.
         """
         now_ts = now_epoch if now_epoch is not None else time.time()
         now_dt = datetime.fromtimestamp(now_ts, tz=timezone.utc)
         day_str = now_dt.strftime("%Y-%m-%d")
-        key_hash = hash_api_key(api_key)
 
         tok_key = f"kyc_budget:tokens:{key_hash}:{day_str}"
         usd_key = f"kyc_budget:micro_usd:{key_hash}:{day_str}"
@@ -301,3 +332,112 @@ class RedisRateLimiterAndBudget:
         usd_pct = (new_usd / max(0.000001, self.daily_usd_budget)) * 100.0
         util_pct = round(max(tok_pct, usd_pct), 2)
         return new_tokens, new_usd, util_pct
+
+    async def record_token_and_cost_usage(
+        self,
+        api_key: str,
+        tokens_used: int,
+        cost_usd: float,
+        now_epoch: Optional[float] = None,
+    ) -> Tuple[int, float, float]:
+        """Атомарно списує фактичні токени та вартість із добового бюджету API-ключа в Redis."""
+        return await self.record_token_and_cost_usage_by_hash(
+            key_hash=hash_api_key(api_key),
+            tokens_used=tokens_used,
+            cost_usd=cost_usd,
+            now_epoch=now_epoch,
+        )
+
+
+def compute_hitl_action_fingerprint(tool_name: str, arguments: Dict[str, Any]) -> str:
+    """Канонічний SHA-256 відбиток конкретної запропонованої дії та її параметрів."""
+    safe_args = PIIGuard.redact_structure(arguments)
+    canonical = json.dumps(
+        {"tool_name": tool_name.strip(), "arguments": safe_args},
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class RedisHITLApprovalStore:
+    """
+    Сховище одноразових токенів підтвердження дій людиною (HITL) у Redis з TTL.
+    Прив'язує дозвіл оператора до конкретного користувача (`owner_key_hash` + `scoped_user_id`),
+    конкретного інструмента (`tool_name`), точних запропонованих аргументів (`action_fingerprint`)
+    та початкового запиту (`normalized_query`).
+    """
+
+    PREFIX = "kyc_hitl:pending:"
+    CONSUMED_PREFIX = "kyc_hitl:consumed:"
+
+    def __init__(self, redis_client: Any, ttl_seconds: int = 900):
+        self.redis = redis_client
+        self.ttl_seconds = ttl_seconds
+
+    def _pending_key(self, token: str) -> str:
+        return f"{self.PREFIX}{token}"
+
+    def _consumed_key(self, token: str) -> str:
+        return f"{self.CONSUMED_PREFIX}{token}"
+
+    async def create_pending_approval(
+        self,
+        owner_key_hash: str,
+        scoped_user_id: str,
+        caller_group: str,
+        masked_query: str,
+        tool_name: str,
+        arguments: Dict[str, Any],
+        tool_call_id: str = "call_hitl_1",
+    ) -> Dict[str, Any]:
+        token = f"hitl_{uuid.uuid4().hex[:24]}"
+        safe_args = PIIGuard.redact_structure(arguments)
+        fingerprint = compute_hitl_action_fingerprint(tool_name, safe_args)
+        norm_q = normalize_query_for_cache(masked_query)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        record = {
+            "approval_token": token,
+            "owner_key_hash": owner_key_hash,
+            "scoped_user_id": scoped_user_id,
+            "caller_group": caller_group,
+            "normalized_query": norm_q,
+            "masked_query": masked_query,
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "arguments": safe_args,
+            "action_fingerprint": fingerprint,
+            "created_at": now_iso,
+            "expires_in_seconds": self.ttl_seconds,
+        }
+        await self.redis.set(
+            self._pending_key(token),
+            json.dumps(record, ensure_ascii=False),
+            ex=self.ttl_seconds,
+        )
+        return record
+
+    async def get_pending(self, token: str) -> Optional[Dict[str, Any]]:
+        raw = await self.redis.get(self._pending_key(token))
+        if not raw:
+            return None
+        return json.loads(raw)
+
+    async def was_consumed(self, token: str) -> bool:
+        return bool(await self.redis.exists(self._consumed_key(token)))
+
+    async def consume_pending(self, token: str) -> Optional[Dict[str, Any]]:
+        """Атомарно вилучає токен очікування і позначає його як уже використаний (захист від replay)."""
+        p_key = self._pending_key(token)
+        c_key = self._consumed_key(token)
+        async with self.redis.pipeline(transaction=True) as pipe:
+            pipe.get(p_key)
+            pipe.delete(p_key)
+            tx_res = await pipe.execute()
+        raw = tx_res[0]
+        if not raw or int(tx_res[1]) == 0:
+            return None
+        await self.redis.set(c_key, "1", ex=self.ttl_seconds)
+        return json.loads(raw)
